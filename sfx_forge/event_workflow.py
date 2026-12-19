@@ -197,11 +197,15 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
     decisions = _load_approvals(approvals)
     review_tokens = {}
     reviewed_pair = None
+    expected_preview = None
     if approve:
-        _require(output is not None and reviewed is not None,
-                 "explicit approvals require a new --out directory and the --reviewed report")
+        if output is None or reviewed is None:
+            raise RequestRejected("explicit approvals require a new --out directory and the --reviewed report")
+        reviewed_path = Path(reviewed)
+        reviewed_dir = reviewed_path.parent
         review = _data(reviewed, MAX_REVIEW_BYTES)
         _require(isinstance(review, dict), "expected a saved audition receipt or report")
+        expected_preview = None
         _require(review.get("format") != "sfx-studio-review-receipt-v1",
                  "old receipt cannot distinguish dry and paired review; prepare a fresh review")
         if review.get("format") == REVIEW:
@@ -214,14 +218,17 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
                      "invalid audition receipt")
             review_tokens = {validate_name(name): token for name, token in review["cues"].items()}
             reviewed_pair = review.get("pair_sha256")
+            expected_preview = review["preview_sha256"]
         else:
             # v1 reports from earlier versions still work, even if past the trace size limit.
             _require(review.get("format") == REPORT and isinstance(review.get("cues"), list)
                      and len(review["cues"]) <= 16 and isinstance(review.get("playback"), dict),
                      "expected a saved audition receipt or report")
             paired_report = review["playback"].get("comparison")
+            reviewed_pair = None
             if isinstance(paired_report, dict):
                 reviewed_pair = paired_report.get("pair_sha256")
+            expected_preview = review["playback"].get("sha256")
             for item in review["cues"]:
                 _require(isinstance(item, dict), "invalid reviewed cue")
                 name = validate_name(item.get("cue"))
@@ -233,6 +240,16 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
                  "paired receipt cannot approve a dry bank; prepare a separate dry review")
         _require(len(approve) == len(set(approve)) and set(approve) <= set(specs),
                  "approve each cue ID at most once and only if it appears in the trace")
+        # The browser decision binds to the exact preview audio that was presented.
+        if expected_preview is not None:
+            _require(isinstance(expected_preview, str) and _HASH.fullmatch(expected_preview),
+                     "invalid reviewed preview digest")
+            try:
+                shown_preview = _read(reviewed_dir / "preview.wav", MAX_REVIEW_BYTES)
+            except OSError as exc:
+                raise RequestRejected("the audition preview audio is missing; prepare a fresh comparison") from exc
+            _require(hashlib.sha256(shown_preview).hexdigest() == expected_preview,
+                     "the audition preview audio changed since it was heard; prepare a fresh comparison")
     workspace = workspace_root(root)
     index = _load_index(workspace, library)
     cache, rows, matches = {}, {}, {}
@@ -309,6 +326,9 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
     else:
         wav, stats = render_event_preview(duration, placement, ambience=bed)
     preview_hash = hashlib.sha256(wav).hexdigest()
+    if approve and expected_preview is not None:
+        _require(expected_preview == preview_hash,
+                 "reviewed preview digest does not match the regenerated comparison; prepare a fresh comparison")
     report["playback"] = {"file": "preview.wav", "sha256": preview_hash, "stats": stats,
                           "assignments": assignments,
                           "ambience": {"sha256": hashlib.sha256(bed).hexdigest(),
@@ -321,12 +341,19 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
             "license_verified": False, "same_context_bed": bed is not None,
             "notes": "Timing and context are shared. Individual cue loudness was not automatically matched.",
         }
+        if approve and reviewed is not None and reviewed_pair is not None:
+            try:
+                shown_reference = _read(Path(reviewed).parent / "reference.wav", MAX_AMBIENCE)
+            except OSError as exc:
+                raise RequestRejected("the audition reference audio is missing; prepare a fresh comparison") from exc
+            _require(hashlib.sha256(shown_reference).hexdigest() == hashlib.sha256(reference_wav).hexdigest(),
+                     "the audition reference audio changed since it was heard; prepare a fresh comparison")
 
     complete = {cue: set() for cue in matches}
     for i in stats["fully_presented_indices"]:
         event = assignments[i]
         complete[event["cue"]].add(event["take"])
-    pair = None
+    pair, order = None, None
     if reference_wav is not None:
         pair = _digest({"schema": CHOICE, "reference": report["playback"]["reference"]["preview_sha256"],
                         "candidate": preview_hash, "duration_ms": duration, "events": events,
@@ -365,6 +392,11 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
     (output / "preview.wav").write_bytes(wav)
     if reference_wav is not None:
         (output / "reference.wav").write_bytes(reference_wav)
+        if order is None:
+            raise AssertionError("missing comparison order")
+        # Neutral presentation copies: the blind page never names the roles.
+        for version, role in enumerate(order, 1):
+            (output / f"version-{version}.wav").write_bytes(reference_wav if role == "reference" else wav)
     for cue, bank in matches.items():
         dst = output / "takes" / cue
         dst.mkdir(parents=True)
@@ -434,9 +466,15 @@ def _review_html(report):
             level_notice += ("<p>This comparison does not fully present every take. Extend the scene "
                              "or review the dry bank separately before approving a replacement.</p>")
         decision_script = BLIND_SCRIPT
-        track = "reference.wav" if paired["order"][0] == "reference" else "preview.wav"
+        track = "version-1.wav"
         if paired["decision_status"] == "stale":
             current_status = "<p>The scene or audio changed. The old comparison choice was not reused.</p>"
+    if paired:
+        links = ""
+    else:
+        links = ('<p><a href="report.json">Full report and credits</a> · '
+                 '<a href="review-receipt.json">Review receipt</a> · '
+                 '<a href="approvals.json">Saved decisions</a></p>')
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{label}</title>
 <style>body{{max-width:40em;margin:2em auto;padding:0 1em;background:#19201f;color:#edf2eb;
@@ -448,7 +486,7 @@ button:focus-visible,summary:focus-visible{{outline:2px solid #e7d095;outline-of
 <audio id="timeline" controls preload="metadata" src="{track}"></audio>{comparison}{level_notice}{current_status}{context}
 <h2>Cues to check</h2><ul>{listing}</ul>{reuse}
 <p>Listen for timing and clarity. Unmatched cues are not substituted. This does not change the game.</p>
-<p><a href="report.json">Full report and credits</a> · <a href="review-receipt.json">Review receipt</a> · <a href="approvals.json">Saved decisions</a></p>
+{links}
 <script>
 const timeline=document.getElementById("timeline");
 const switches=[...document.querySelectorAll("[data-track]")];

@@ -8,7 +8,7 @@ _CHOICES = {"keep-current", "prefer-candidate", "neither"}
 
 
 def blind_controls(comparison):
-    """Render a comparison without displaying take identities before a choice."""
+    """Render a comparison without displaying take identities before a choice is recorded."""
     order = comparison["order"]
     pair = comparison["pair_sha256"]
     if order not in (["reference", "candidate"], ["candidate", "reference"]) or not (
@@ -21,16 +21,15 @@ def blind_controls(comparison):
     if choice not in _CHOICES or (choice == "prefer-candidate" and not has_candidate):
         choice = ""
     reason = escape(decision.get("reason") or "") if choice else ""
-    files = {"reference": "reference.wav", "candidate": "preview.wav"}
     tracks = " ".join(
-        f'<button type="button" data-track="{files[track]}" aria-pressed="{str(i == 1).lower()}">'
+        f'<button type="button" data-track="version-{i}.wav" aria-pressed="{str(i == 1).lower()}">'
         f'Version {i}</button>'
-        for i, track in enumerate(order, start=1)
+        for i in range(1, 3)
     )
     picks = " ".join(
         f'<button type="button" data-pick="{i}" aria-pressed="false"'
-        f'{" disabled" if track == "candidate" and not has_candidate else ""}>Choose version {i}</button>'
-        for i, track in enumerate(order, start=1)
+        f'{" disabled" if order[i - 1] == "candidate" and not has_candidate else ""}>Choose version {i}</button>'
+        for i in range(1, 3)
     )
     note = '<p>Only one version is available to keep.</p>' if not has_candidate else ""
     job = comparison.get("review_note")
@@ -49,7 +48,7 @@ def blind_controls(comparison):
 </div>
 {note}
 <p id="blind-result" role="status"></p>
-<button type="button" id="blind-download" disabled>Download choice JSON</button>
+<button type="button" id="blind-download" disabled>Record choice as JSON</button>
 <p><small>A choice records what you heard. It does not approve, install, or change a sound.</small></p>
 </section>"""
 
@@ -60,6 +59,7 @@ BLIND_SCRIPT = r"""
   if (!panel) return;
   const versions = Array.from(panel.querySelectorAll("[data-track]"));
   const picks = Array.from(panel.querySelectorAll("[data-pick]"));
+  const locked = new Set(picks.filter(button => button.disabled).map(button => button.dataset.pick));
   const result = panel.querySelector("#blind-result");
   const download = panel.querySelector("#blind-download");
   const reason = panel.querySelector("#blind-reason");
@@ -68,23 +68,41 @@ BLIND_SCRIPT = r"""
     "prefer-candidate": "Prefer candidate",
     "neither": "Neither"
   };
+  const pair = panel.dataset.pair || "";
+  const firstIsReference = parseInt(pair.charAt(0), 16) % 2 === 0;
+  const order = firstIsReference ? ["reference", "candidate"] : ["candidate", "reference"];
+  const identity = i => order[i] === "reference" ? "current sound" : "candidate";
   const choiceFor = pick => pick === "neither" ? "neither"
-    : versions[Number(pick) - 1].dataset.track === "reference.wav" ? "keep-current" : "prefer-candidate";
+    : pick === "1" ? (order[0] === "reference" ? "keep-current" : "prefer-candidate")
+    : (order[1] === "reference" ? "keep-current" : "prefer-candidate");
   let choice = panel.dataset.saved;
-  function show(saved) {
+  let selected = "";
+  let recorded = Boolean(choice);
+  function show(reveal) {
     for (const button of picks) {
-      button.setAttribute("aria-pressed", String(choiceFor(button.dataset.pick) === choice));
+      const pick = button.dataset.pick;
+      button.setAttribute("aria-pressed", String(Boolean(choice) && choiceFor(pick) === choice));
+      button.disabled = reveal || locked.has(pick);
     }
-    const identities = versions.map((button, i) =>
-      "Version " + (i + 1) + ": " + (button.dataset.track === "reference.wav" ? "current sound" : "candidate")
-    );
-    result.textContent = (saved ? "Saved choice: " : "Choice: ") + meanings[choice] + ". " + identities.join(". ") + ".";
+    if (!choice) { result.textContent = ""; download.disabled = true; return; }
     download.disabled = false;
+    if (reveal) {
+      const labels = versions.map((_, i) => "Version " + (i + 1) + ": " + identity(i));
+      result.textContent = "Recorded choice: " + meanings[choice] + ". " + labels.join(". ") + ".";
+    } else {
+      result.textContent = (selected === "neither" ? "Neither" : "Version " + selected) +
+        " selected. Record the choice file to reveal the answer.";
+    }
   }
-  if (choice) show(true);
+  if (recorded) {
+    selected = choice === "neither" ? "neither" : (choiceFor("1") === choice ? "1" : "2");
+    show(true);
+  }
   for (const button of picks) {
     button.addEventListener("click", () => {
-      choice = choiceFor(button.dataset.pick);
+      if (recorded) return;
+      selected = button.dataset.pick;
+      choice = choiceFor(selected);
       show(false);
     });
   }
@@ -101,6 +119,8 @@ BLIND_SCRIPT = r"""
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(href), 30000);
+    recorded = true;
+    show(true);
   });
 })();
 """

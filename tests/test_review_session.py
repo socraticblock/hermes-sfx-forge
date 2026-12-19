@@ -170,3 +170,34 @@ def test_full_placement_is_required_but_repeat_can_supply_it(tmp_path, bank):
     pick = actual["snapshot"]["order"].index("candidate") + 1
     assert resolve_session(session["session_dir"], expected_session=session["session_id"], choice=pick,
                            bundle=tmp_path / "complete.zip")["status"] == "exported"
+
+
+def test_resolve_recovers_after_interrupted_publication(tmp_path, bank, monkeypatch):
+    from sfx_forge import review_session
+    got = make(tmp_path, bank)
+    dest = Path(got["session_dir"])
+    order = json.loads((dest / "session.json").read_text())["snapshot"]["order"]
+    pick = str(order.index("candidate") + 1)
+    target = tmp_path / "delivery.zip"
+    original, fired = review_session._encode, []
+
+    def interrupt(payload):
+        if not fired and isinstance(payload, dict) and "bundle_sha256" in payload:
+            fired.append(True)
+            raise RuntimeError("simulated interruption after bundle publication")
+        return original(payload)
+
+    monkeypatch.setattr(review_session, "_encode", interrupt)
+    with pytest.raises(RuntimeError, match="simulated interruption"):
+        resolve_session(dest, choice=pick, expected_session=got["session_id"], bundle=target)
+    assert target.is_file() and not (dest / "resolved.json").exists()
+    published = target.read_bytes()
+    target.write_bytes(b"someone-else")
+    with pytest.raises(ValueError, match="different content"):
+        resolve_session(dest, choice=pick, expected_session=got["session_id"], bundle=target)
+    assert target.read_bytes() == b"someone-else" and not (dest / "resolved.json").exists()
+    target.write_bytes(published)
+    result = resolve_session(dest, choice=pick, expected_session=got["session_id"], bundle=target)
+    assert result["status"] == "exported" and result["bundle"] == str(target)
+    assert target.read_bytes() == published
+    assert json.loads((dest / "resolved.json").read_text()) == result

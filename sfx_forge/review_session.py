@@ -91,6 +91,30 @@ def prepare_session(trace, *, library, root, reference, out, cue, ambience=None,
             "level_check": report["playback"]["comparison"]["level_check"], "prompt": PROMPT}
 
 
+def _lock_session(fd):
+    """Hold an OS lock so a dead process cannot leave the session un-resolvable."""
+    try:
+        import fcntl
+    except ImportError:  # pragma: no cover - Windows
+        import msvcrt
+        if os.fstat(fd).st_size == 0:
+            os.write(fd, b"\0")
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError:
+            _require(False, "session is already being resolved")
+        def release():
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        return release
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        _require(False, "session is already being resolved")
+    return lambda: fcntl.flock(fd, fcntl.LOCK_UN)
+
+
 def resolve_session(session_dir, *, choice, expected_session, bundle=None, reason=None):
     """Resolve an explicit ordinal against the pinned blind order, never installing audio."""
     text = str(choice).strip().lower().rstrip(".!") if type(choice) in (str, int) else ""
@@ -114,8 +138,12 @@ def resolve_session(session_dir, *, choice, expected_session, bundle=None, reaso
     if target is not None:
         _require(not target.resolve().is_relative_to(session),
                  "deliver the approved bundle outside the private review session")
-    lock = session / ".resolving"
-    lock.mkdir()  # exclusive, never clobber another resolver
+    lock_fd = os.open(session / ".resolving.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        unlock = _lock_session(lock_fd)
+    except BaseException:
+        os.close(lock_fd)
+        raise
     try:
         prior = session / "resolved.json"
         _require(not os.path.lexists(prior), "session was already resolved; prepare a new review to choose again")
@@ -137,19 +165,28 @@ def resolve_session(session_dir, *, choice, expected_session, bundle=None, reaso
                       "version": int(pick) if pick in ("1", "2") else None,
                       "status": "exported" if candidate else outcome, "bundle": None,
                       "reason": choice_doc["reason"]}
-            if candidate:
+            if target is not None:
                 # Atomic, exclusive publication of complete bytes in the target filesystem.
                 with TemporaryDirectory(dir=target.parent) as staged:
                     data = Path(staged) / "bundle.zip"
                     mapping = export_approved(review / "approvals.json", library=state["options"]["library"],
                                               root=state["options"]["root"], trace=state["trace"],
                                               cues=(state["cue"],), bundle=data)
-                    result.update(bundle=str(target), bundle_sha256=_hash(data),
+                    bundle_sha = _hash(data)
+                    result.update(bundle=str(target), bundle_sha256=bundle_sha,
                                   cue_map=mapping, auditioned_takes=fresh["auditioned_takes"])
-                    os.link(data, target)
+                    if os.path.lexists(target):
+                        # An interrupted attempt may have published this exact bundle
+                        # before resolved.json. Adopt identical bytes only; never replace
+                        # an existing file that differs.
+                        _require(target.is_file() and not target.is_symlink() and _hash(target) == bundle_sha,
+                                 "output bundle already exists with different content; choose a new path")
+                    else:
+                        os.link(data, target)
             receipt = tmp / "resolved.json"
             receipt.write_bytes(_encode(result))
             os.link(receipt, prior)
             return result
     finally:
-        lock.rmdir()
+        unlock()
+        os.close(lock_fd)
