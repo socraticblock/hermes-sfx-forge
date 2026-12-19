@@ -95,6 +95,8 @@ def build_parser() -> argparse.ArgumentParser:
     events.add_argument("--out", type=Path, help="new folder for preview, review page and JSON")
     events.add_argument("--ambience", type=Path, help="optional local, cue-free mono 44.1 kHz PCM16 context bed")
     events.add_argument("--reference-track", type=Path, help="cue-only reference WAV aligned to the exact trace duration")
+    events.add_argument("--decision", type=Path, help="compare an exported keep/prefer/neither decision against this exact pair")
+    events.add_argument("--review-note", help="one short line describing what the player needs to hear")
     events.add_argument("--reference-credit", help="optional provenance of the supplied reference")
     events.add_argument("--ambience-gain", type=float, default=-18,
                         help="comparison bed gain in dB; set 0 for an already levelled captured bed")
@@ -234,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
                                 approve=args.approve, reviewed=args.reviewed, ambience=args.ambience,
                                 ambience_credit=args.ambience_credit, output=args.out,
                                 reference=args.reference_track, reference_credit=args.reference_credit,
-                                ambience_gain_db=args.ambience_gain)
+                                ambience_gain_db=args.ambience_gain, decision=args.decision, review_note=args.review_note)
             if args.json:
                 print(json.dumps(report, indent=2, sort_keys=True))
             else:

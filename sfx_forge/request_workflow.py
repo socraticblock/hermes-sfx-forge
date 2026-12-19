@@ -13,6 +13,7 @@ from .request_intent import interpret_request
 INDEX_FORMAT = "recorded-foley-request-library-v1"
 RESULT_FORMAT = "sfx-studio-request-result-v1"
 MAX_INDEX_BYTES = 128 * 1024
+CURATED_TAKE_COUNT = {"step": 3, "latch": 1}
 
 
 def _load_index(root, library):
@@ -28,10 +29,11 @@ def _load_index(root, library):
     ids = set()
     for entry in sets:
         _object(entry, "id action material gait folder default reason", "curated set")
-        for key in ("id", "action", "material", "gait", "folder"):
+        for key in ("id", "action", "material", "folder"):
             validate_name(entry[key])
-        _require(entry["action"] == "step" and entry["gait"] in ("walk", "run"),
-                 "the current request library only admits walking or running footsteps")
+        _require((entry["action"] == "step" and entry["gait"] in ("walk", "run"))
+                 or (entry["action"] == "latch" and entry["gait"] is None),
+                 "curated sets support walking/running footsteps or one-shot latch releases")
         _require(type(entry["default"]) is bool, "default must be yes or no")
         _text(entry["reason"], "curator rationale")
         _require(entry["id"] not in ids, "duplicate curated set ID")
@@ -70,17 +72,20 @@ def handle_request(text, *, library, root=None, folder=None, audition=False, int
         result.update(status="needs-clarification", reason="No unique curatorial default for this request. Specify a pace or configure a single default.",
                       choices=[{"id": item["id"], "gait": item["gait"], "reason": item["reason"]} for item in choices])
         return result
-    if intent["gait"] is None:
+    if intent["gait"] is None and selected["action"] == "step":
         result["assumptions"].append(f"No pace was specified; selected the curated {selected['gait']} set.")
     result.update(status="planned", selected=selected,
-                  reason="Exact action and material match; using one credited recording for three separate contacts.")
+                  reason=("Exact action and material match; using one credited recording for three separate contacts."
+                          if selected["action"] == "step" else
+                          "Exact action and material match; using one credited one-shot release."))
     result["availability"] = "not-checked"
     if not audition and folder is None:
         result["reason"] = "Exact catalog match; local audio has not been checked."
         return result
     _require(folder != selected["folder"], "output folder must not be the source recipe")
     try:
-        prepared = prepare_foley(selected["folder"], root=workspace, curated_event=selected["id"])
+        prepared = prepare_foley(selected["folder"], root=workspace, curated_event=selected["id"],
+                                 curated_takes=CURATED_TAKE_COUNT[selected["action"]])
     except PathRejected as exc:
         cause = exc.__cause__
         filename = getattr(cause, "filename", None)

@@ -159,3 +159,18 @@ It will not pick the new catalog default, export unapproved cues, or replace a Z
 Use `--cue gravel-walk` to select an approved cue. For an approval file made by an
 older Studio build, add `--trace` with the original event JSON to recover the
 recorded intent.
+
+Paired comparisons open blind. **Version 1** and **Version 2** switch at the
+same playhead position; the identities are revealed when you choose a version
+or **Neither**. Add `--review-note 'What should the player understand?'` for a
+short listening prompt. Download the choice JSON, then pass it back as
+`--decision comparison-choice.json` on a later render. It is reused only when
+the exact pair and event timeline match. Keeping the current sound or choosing
+neither never approves, exports, or installs a replacement.
+
+For a single confirmed mechanical latch release, an agent may use a curated
+`action: "latch"` set with `material: "metal"`, `gait: null`, and one credited
+take. The trace should trigger it only when the release succeeds. An unsounded
+wall movement can be explicitly marked `silent: true`; a missing sound should
+be left as a gap rather than substituted. The interactive request desk is still
+a footstep pilot.

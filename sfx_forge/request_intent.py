@@ -91,8 +91,10 @@ def structured_intent(action, material, gait=None):
     """Identify an exact request without natural-language tokenization."""
     result = {"status": "needs-clarification", "action": action, "material": material,
               "gait": gait, "reasons": []}
-    if action != "step":
-        result["reasons"].append("This catalog currently understands action 'step'.")
+    if action not in ("step", "latch"):
+        result["reasons"].append("Use step for footsteps or latch for a one-shot mechanical release.")
+    if action == "latch" and gait is not None:
+        result["reasons"].append("A latch release is a one-shot; do not specify a gait.")
     if not isinstance(material, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", material):
         result["reasons"].append("Use the exact material ID from studio-catalog.")
     if gait not in (None, "walk", "run"):

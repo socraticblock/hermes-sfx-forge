@@ -164,7 +164,7 @@ def _render(take, inputs):
     return data, entry
 
 
-def prepare_foley(source_folder, *, root=None, curated_event=None, raw_recipe=None):
+def prepare_foley(source_folder, *, root=None, curated_event=None, raw_recipe=None, curated_takes=3):
     """Validate and render in memory without creating an output directory."""
     source_folder = validate_name(source_folder)
     root = workspace_root(root)
@@ -185,7 +185,8 @@ def prepare_foley(source_folder, *, root=None, curated_event=None, raw_recipe=No
         _require(isinstance(takes, list) and 1 <= len(takes) <= 6, "one to six takes required")
         if curated_event is not None:
             _require(recipe["event"] == curated_event, "curated set and recipe event do not match")
-            _require(len(takes) == 3, "a request set needs exactly three curated contacts")
+            _require(curated_takes in (1, 3) and len(takes) == curated_takes,
+                     f"this curated set requires {curated_takes} recorded take(s)")
             origins, ranges = set(), {}
             for take in takes:
                 _take(take)

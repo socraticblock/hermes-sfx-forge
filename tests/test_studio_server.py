@@ -471,6 +471,62 @@ def test_event_review_compares_aligned_tracks_and_keeps_candidate_receipt(tmp_pa
     assert playback["sha256"] == hashlib.sha256((review / "preview.wav").read_bytes()).hexdigest()
     assert playback["reference"]["preview_sha256"] != playback["sha256"]
     html = (review / "review.html").read_text()
-    assert 'A: Reference' in html and 'B: Candidate' in html and 'Existing cue recording' in html
+    assert 'Version 1' in html and 'Version 2' in html and 'Existing cue recording' not in html
     receipt = json.loads((review / "review-receipt.json").read_text())
     assert receipt["preview_sha256"] == playback["sha256"]
+
+
+def test_paired_choice_is_reused_but_never_approves_and_expires_on_change(tmp_path):
+    _recordings(tmp_path)
+    trace = _trace(tmp_path, steps=1)
+    rate = 44100
+    x = np.zeros(round(4.2 * rate), dtype=np.int16)
+    x[4500:6000] = 1900
+    reference = tmp_path / "reference-track.wav"
+    wavfile.write(reference, rate, x)
+    base = dict(root=tmp_path, library="library", reference=reference,
+                review_note="Hear the release at the pull, not a wall impact.")
+    first, next_run = tmp_path / "first-pair", tmp_path / "same-pair"
+    run = run_events(trace, **base, output=first)
+    comparison = run["playback"]["comparison"]
+    assert sorted(comparison["order"]) == ["candidate", "reference"]
+    assert comparison["decision_status"] == "unrecorded"
+    file = _put(tmp_path / "choice.json", {"format": "sfx-studio-comparison-choice-v1",
+                "pair_sha256": comparison["pair_sha256"], "choice": "keep-current",
+                "reason": "Clearer at the trigger."})
+    again = run_events(trace, **base, decision=file, output=next_run)
+    assert again["playback"]["comparison"]["decision"]["choice"] == "keep-current"
+    assert again["playback"]["comparison"]["decision_status"] == "current"
+    assert json.loads((next_run / "approvals.json").read_text())["cues"] == {}
+    with pytest.raises(RequestRejected, match="does not support approving"):
+        run_events(trace, **base, decision=file, output=tmp_path / "no-install",
+                   approve=["floor-walk"], reviewed=first / "review-receipt.json")
+    assert not (tmp_path / "no-install").exists()
+    x[4500:6000] //= 2
+    wavfile.write(reference, rate, x)
+    stale = run_events(trace, **base, decision=file, output=tmp_path / "changed-pair")
+    assert stale["playback"]["comparison"]["decision_status"] == "stale"
+    assert stale["playback"]["comparison"]["decision"] is None
+
+
+def test_latch_one_shot_plays_only_at_release_and_wall_stays_silent(tmp_path, capsys):
+    _recordings(tmp_path)
+    catalog = tmp_path / "library/manifest.json"
+    doc = json.loads(catalog.read_text())
+    doc["sets"][0].update(id="latch-metal", action="latch", material="metal", gait=None)
+    _put(catalog, doc)
+    source = tmp_path / "source/manifest.json"
+    receipt = json.loads(source.read_text())
+    receipt["event"] = "latch-metal"
+    receipt["takes"] = receipt["takes"][:1]
+    _put(source, receipt)
+    args = ["--library", "library", "--root", str(tmp_path), "--json"]
+    assert main(["studio", "--action", "latch", "--material", "metal", *args]) == 0
+    assert json.loads(capsys.readouterr().out)["selected"]["gait"] is None
+    trace = _put(tmp_path / "lever.json", {"format": TRACE, "duration_ms": 3000, "events": [
+        {"at_ms": 650, "cue": "pull-release", "action": "latch", "material": "metal", "priority": "important"},
+        {"at_ms": 1570, "cue": "slab-passable", "action": "wall", "silent": True}]})
+    r = run_events(trace, library="library", root=tmp_path, output=tmp_path / "one-shot")
+    assert [(x["at_ms"], x["cue"]) for x in r["playback"]["assignments"]] == [(650, "pull-release")]
+    assert r["coverage"]["intentional_silence_events"] == 1
+    assert len(next(x for x in r["cues"] if x["cue"] == "pull-release")["bank_files"]) == 1
