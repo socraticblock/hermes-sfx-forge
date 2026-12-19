@@ -89,6 +89,9 @@ def prepare(destination, source):
             return np.sqrt(np.mean(sosfilt(band, x[:RATE // 5]) ** 2))
         target = np.median([energy(pcm(path)) for path in dry_takes])
         t = np.arange(RATE * 23 // 100) / RATE
+        takes = folder / "incumbent-takes"
+        takes.mkdir()
+        take_count = 0
         for event in trace["events"]:
             if event["cue"] != CUE:
                 continue
@@ -101,6 +104,9 @@ def prepare(destination, source):
             pulse *= min(target / energy(pulse), .78 / np.max(np.abs(pulse)))
             i = round(event["at_ms"] * RATE / 1000)
             reference[i:i + len(pulse)] += pulse
+            # The live example triggers these same contacts individually.
+            wav(takes / f"{take_count}.wav", pulse)
+            take_count += 1
         bed = sosfilt(butter(2, [105, 1150], "bandpass", fs=RATE, output="sos"), rng.normal(size=n))
         seconds = np.arange(n) / RATE
         bed *= (.83 + .17 * np.sin(2 * np.pi * .61 * seconds)) * target * .34 / np.std(bed)
@@ -110,6 +116,8 @@ def prepare(destination, source):
         wav(folder / "incumbent.wav", reference)
         wav(folder / "context.wav", bed)
         shutil.copyfile(HERE / "route.html", folder / "route.html")
+        for name in ("capture.mjs", "capture-worklet.mjs"):
+            shutil.copyfile(HERE.parents[1] / "studio" / name, folder / name)
         run_events(TRACE, output=folder / "review", **options(folder))
         folder.rename(destination)
 

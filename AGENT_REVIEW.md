@@ -1,6 +1,6 @@
 # Agent guide: from “fix that sound” to a reviewed cue
 
-Your player gives you a goal, listens on their phone, and replies in ordinary words. You handle setup, timing, delivery, and the files. The Studio runs locally without an LLM or account. It does not capture gameplay, message the player, transcribe voice, or install anything in the game.
+Your player gives you a goal, listens on their phone, and replies in ordinary words. You handle setup, timing, delivery, and the files. The Studio runs locally without an LLM or account. It does not capture arbitrary games automatically, message the player, transcribe voice, or install anything in the game. For an opted-in Web Audio project, use the [browser capture tap](SCENE_CAPTURE.md).
 
 ## First run: try it with gravel
 

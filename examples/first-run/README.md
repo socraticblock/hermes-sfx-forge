@@ -64,6 +64,22 @@ For an agent or another game, use the Studio's standard
 The helper is included in the source checkout, not a standalone installed
 package command.
 
+### Record a new comparison from a real walk
+
+**Capture this walk** runs the same playable route and listens to the game’s two
+separate Web Audio buses. Keep the tab visible for the five-second walk. The
+three links are the actual footfall times and dynamics (`events.json`), the
+currently equipped steps alone (`reference.wav`), and the cue-free scene
+(`ambience.wav`). The wooden boards are explicitly silent. A failed capture
+produces no files. The original first-run review uses a fixed example trace;
+new captures reflect browser scheduling, including the alternating gain and
+playback rate. No microphone or account is involved.
+
+Agents running the browser can click `#capture`, wait for `window.route.capture`,
+then read its `trace`, `referenceWav`, and `ambienceWav` directly. If the button
+re-enables without a result, read the visible status for the failure reason.
+Use the [capture guide](../../SCENE_CAPTURE.md) to pass these to Studio.
+
 [gravel]: https://bigsoundbank.com/steps-on-gravels-s0510.html
 [wav]: https://bigsoundbank.com/UPLOAD/bwf-en/0510.wav
 [agent]: ../gravel/README.md#from-gameplay-events-to-a-review

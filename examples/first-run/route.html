@@ -10,7 +10,8 @@ canvas{width:100%;border-radius:.7rem}button,a{color:inherit}button{min-height:4
 <h1>Gravel crossing</h1>
 <p>Walk from gravel, stop briefly, then cross onto wooden boards.</p>
 <canvas width="480" height="168" aria-label="Gravel on the left and wooden boards on the right"></canvas>
-<p><button id="walk" disabled>Walk the route</button><button id="save" disabled>Save event trace</button></p>
+<p><button id="walk" disabled>Walk the route</button><button id="save" disabled>Save event trace</button><button id="capture" disabled>Capture this walk</button></p>
+<p id="downloads"></p>
 <p id="status" role="status">Loading route audio…</p>
 <script>
 "use strict";
@@ -48,54 +49,99 @@ async function chooseMap() {
   return raw.cues[gravelId];
 }
 async function decode(path) { return audio.decodeAudioData(await load(path, "arrayBuffer")); }
-function play(buffer, when) {
-  const node = audio.createBufferSource(); node.buffer = buffer;
-  node.connect(audio.destination); node.start(when);
+const captureButton = document.querySelector("#capture");
+const downloads = document.querySelector("#downloads");
+let urls = [];
+function offerFiles(result) {
+  offerFilesClear();
+  for (const [name, data, type] of [
+    ["events.json", JSON.stringify(result.trace, null, 2), "application/json"],
+    ["reference.wav", result.referenceWav, "audio/wav"],
+    ["ambience.wav", result.ambienceWav, "audio/wav"]]) {
+    const a = document.createElement("a"), url = URL.createObjectURL(new Blob([data], {type}));
+    urls.push(url); a.href = url; a.download = name; a.textContent = name;
+    downloads.append(a, " ");
+  }
+}
+function play(buffer, when, bus, gain=1, rate=1) {
+  const node = audio.createBufferSource(), volume = audio.createGain();
+  node.buffer = buffer; node.playbackRate.value = rate; volume.gain.value = gain;
+  node.connect(volume); volume.connect(bus); node.start(when);
+  node.onended = () => {node.disconnect(); volume.disconnect();};
 }
 chooseMap().then(result => {
-  map = result; walk.disabled = false;
+  map = result; walk.disabled = captureButton.disabled = false;
   status.textContent = map ? "Approved pack loaded." : "Using the example game's existing audio.";
 }).catch(error => { status.textContent = error.message; });
-walk.onclick = async () => {
-  walk.disabled = save.disabled = true; route.trace = null; route.played = [];
+async function run(capturing) {
+  walk.disabled = captureButton.disabled = save.disabled = true;
+  route.trace = route.capture = null; route.played = []; offerFilesClear();
+  let current, ambience;
   try {
-    audio ||= new AudioContext(); await audio.resume();
+    audio ||= new AudioContext({sampleRate:44100}); await audio.resume();
     bed ||= await decode("./context.wav");
     if (map) bank ||= await Promise.all(map.takes.map(take => decode(packPath + take.file)));
-    else incumbent ||= await decode("./incumbent.wav");
-    const zero = audio.currentTime + .09, events = [];
-    play(bed, zero);
-    if (!map) play(incumbent, zero);
-    let next = start + stride, count = 0;
-    status.textContent = "Walking…";
-    function frame() {
-      const ms = Math.max(0, (audio.currentTime - zero) * 1000);
-      // Hold at the fifth footfall, then resume the same walking speed.
-      const stop = 5 * stride / speed * 1000;
-      const progress = ms < stop ? ms : Math.max(stop, ms - rest);
-      const x = Math.min(finish, start + progress / 1000 * speed);
-      draw(x);
-      while (next <= x) {
-        const position = (next - start) / speed * 1000;
-        const at_ms = Math.round(position + (position > stop ? rest : 0));
-        const gravel = next < split;
-        events.push({at_ms, cue: gravel ? gravelId : "boardwalk-walk",
-                     action: "step", material: gravel ? "gravel" : "wood", gait: "walk"});
-        if (map && gravel) {
-          const take = count++ % bank.length;
-          play(bank[take], Math.max(audio.currentTime, zero + at_ms / 1000));
-          route.played.push({at_ms, file: map.takes[take].file});
+    else incumbent ||= await Promise.all(Array.from({length:8}, (_, i) => decode("./incumbent-takes/" + i + ".wav")));
+    current = audio.createGain(); ambience = audio.createGain();
+    current.connect(audio.destination); ambience.connect(audio.destination);
+    const session = capturing ? await (await import("./capture.mjs")).startSceneCapture({
+      context:audio,current,ambience,durationMs:duration,label:"Gravel crossing"
+    }) : null;
+    const zero = session?.startTime ?? audio.currentTime + .09, events = [];
+    play(bed, zero, ambience);
+    let next = start + stride, count = 0, frameId, missedMovement = false;
+    status.textContent = capturing ? "Capturing the walk…" : "Walking…";
+    const finished = new Promise(resolve => {
+      function frame() {
+        const now = audio.currentTime, ms = Math.max(0, (now - zero) * 1000);
+        const stop = 5 * stride / speed * 1000;
+        const progress = ms < stop ? ms : Math.max(stop, ms - rest);
+        const x = Math.min(finish, start + progress / 1000 * speed);
+        draw(x);
+        if (x >= next + stride) missedMovement = true;
+        while (next <= x && ms < duration) {
+          const position = (next - start) / speed * 1000;
+          const at_ms = Math.round(position + (position > stop ? rest : 0));
+          const gravel = next < split;
+          const event = {cue:gravel ? gravelId : "boardwalk-walk",action:"step",material:gravel ? "gravel" : "wood",gait:"walk"};
+          events.push({at_ms,...event});
+          const when = now + .008;
+          // Both playback modes use the same alternating walk gain and speed.
+          const gain = count % 2 === 0 ? .82 : 1;
+          const rate = count % 2 === 0 ? .985 : 1.02;
+          if (gravel) {
+            const takes = map ? bank : incumbent, take = count++ % takes.length;
+            play(takes[take],when,current,gain,rate);
+            if (map) route.played.push({at_ms,file:map.takes[take].file});
+          }
+          session?.mark({when,...event,gain,rate,silent:!gravel});
+          next += stride;
         }
-        next += stride;
+        if (ms < duration) frameId = requestAnimationFrame(frame); else resolve();
       }
-      if (ms < duration) { requestAnimationFrame(frame); return; }
-      route.trace = {format: "sfx-studio-event-trace-v1", label: "Gravel crossing", duration_ms: duration, events};
-      walk.disabled = save.disabled = false;
-      status.textContent = map ? `Route complete. ${route.played.length} approved steps played; boardwalk unmatched.` : "Route complete. Save the event trace if you want to inspect it.";
-    }
-    requestAnimationFrame(frame);
-  } catch (error) { status.textContent = error.message; walk.disabled = false; }
-};
+      frameId = requestAnimationFrame(frame);
+    });
+    try {
+      if (session) {
+        const result = await session.done;
+        cancelAnimationFrame(frameId);
+        if (missedMovement || result.trace.events.length !== 13) throw Error("Incomplete route: keep the tab visible and capture again.");
+        route.capture = result; route.trace = result.trace; offerFiles(result);
+        status.textContent = "Walk captured. Save the events and both tracks below.";
+      } else {
+        await finished;
+        route.trace = {format:"sfx-studio-event-trace-v1",label:"Gravel crossing",duration_ms:duration,events};
+        status.textContent = map ? `Route complete. ${route.played.length} approved steps played; boardwalk unmatched.` : "Route complete. Save the event trace if you want to inspect it.";
+      }
+    } finally {cancelAnimationFrame(frameId);}
+  } catch (error) { status.textContent = error.message; }
+  finally { current?.disconnect(); ambience?.disconnect(); walk.disabled = captureButton.disabled = false; save.disabled = !route.trace; }
+}
+function offerFilesClear() {
+  urls.forEach(url => URL.revokeObjectURL(url)); urls = []; downloads.replaceChildren();
+}
+walk.onclick = () => run(false);
+captureButton.onclick = () => run(true);
 save.onclick = () => {
   const url = URL.createObjectURL(new Blob([JSON.stringify(route.trace, null, 2) + "\n"], {type:"application/json"}));
   const a = document.createElement("a"); a.href = url; a.download = "route-events.json"; a.click();

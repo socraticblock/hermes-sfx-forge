@@ -56,7 +56,19 @@ the reference and context, delivers the clip, and receives the reply.
 - [ ] Confirm the reviewer can keep the current cue, say neither, or
   approve a candidate without any installation or manual file handoff.
 
-## 4. Prepare a preview release for approval
+## 4. Remove per-scene audio reconstruction
+
+- [x] The [browser capture tap](SCENE_CAPTURE.md) records synchronized
+  incumbent and context tracks plus event timing, gain, and playback rate.
+- [x] Verify the tiny demo produces Studio inputs by walking the route,
+  rather than reconstructing timing from a formula.
+- [x] Validate a second browser game in a disposable local session, without
+  shipping project-specific assets or changing live game code.
+
+This first pass requires two explicit Web Audio buses in a 44.1 kHz
+context. It is not a universal game or video capture tool.
+
+## 5. Prepare a preview release for approval
 
 - [ ] Repeat the documented first run and export from a clean checkout or
   installed distribution, whichever the guide promises. Test recoverable

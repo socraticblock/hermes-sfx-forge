@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import math
+from fractions import Fraction
 import struct
 import wave
 
@@ -94,12 +95,26 @@ def _mix_cues(duration_ms, length, cues):
     for index, event in enumerate(events, start=1):
         if index > MAX_CUES:
             raise RequestRejected(f"preview accepts at most {MAX_CUES} cues")
-        if not isinstance(event, (tuple, list)) or len(event) != 2:
+        if not isinstance(event, (tuple, list)) or len(event) not in (2, 3):
             raise RequestRejected(f"cue {index} must be a (time_ms, WAV bytes) pair")
-        at_ms, data = event
+        at_ms, data = event[:2]
+        attrs = event[2] if len(event) == 3 else {}
+        if not isinstance(attrs, dict) or set(attrs) - {"gain", "rate"}:
+            raise RequestRejected(f"cue {index} has invalid playback settings")
+        gain, rate = attrs.get("gain", 1), attrs.get("rate", 1)
+        if (type(gain) not in (int, float) or not 0 <= gain <= 2
+                or type(rate) not in (int, float) or not 0.5 <= rate <= 2):
+            raise RequestRejected(f"cue {index} has invalid playback gain or rate")
         if type(at_ms) is not int or not 0 <= at_ms < duration_ms:
             raise RequestRejected(f"cue {index} must start within the preview at integer milliseconds")
         cue = _read_pcm(data, max_ms=MAX_CUE_MS, name=f"cue {index}")
+        # Bound filter size even for long browser float representations.
+        # Rate > 1 plays faster: fewer output frames, higher pitch.
+        if rate != 1:
+            speed = Fraction(str(rate)).limit_denominator(1000)
+            cue = resample_poly(cue, speed.denominator, speed.numerator)
+        if gain != 1:
+            cue = cue * gain
         start = _samples(at_ms)
         usable = min(cue.size, length - start)
         result[start:start + usable] += cue[:usable]

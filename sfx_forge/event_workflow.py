@@ -59,7 +59,7 @@ def _load_trace(path):
     _require(isinstance(label, str) and 1 <= len(label) <= 120, "invalid trace label")
     events, specs = [], {}
     for e in doc["events"]:
-        _require(_fields(e, ("at_ms", "cue", "action"), ("material", "gait", "space", "priority", "silent")),
+        _require(_fields(e, ("at_ms", "cue", "action"), ("material", "gait", "space", "priority", "silent", "gain", "rate")),
                  "invalid event fields")
         at = e["at_ms"]
         _require(type(at) is int and 0 <= at < span, "event must be within the trace")
@@ -72,7 +72,15 @@ def _load_trace(path):
         spec = {"action": action, "material": material, "gait": gait, "space": space, "silent": silent}
         _require(cue not in specs or specs[cue] == spec, "one cue ID cannot refer to conflicting sound requests")
         specs[cue] = spec
-        events.append((at, cue, priority))
+        # Per-play values belong to the trace, not the reusable sound identity.
+        playback = {}
+        for key, lo, hi in (("gain", 0, 2), ("rate", 0.5, 2)):
+            if key in e:
+                v = e[key]
+                _require(type(v) in (int, float) and lo <= v <= hi,
+                         f"event {key} must be a number from {lo} to {hi}")
+                playback[key] = float(v)
+        events.append((at, cue, priority, playback) if playback else (at, cue, priority))
     _require(len(specs) <= 16, "at most 16 distinct cues per trace")
     events.sort(key=lambda e: e[0])
     return label, span, events, specs
@@ -215,11 +223,11 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
     workspace = workspace_root(root)
     index = _load_index(workspace, library)
     cache, rows, matches = {}, {}, {}
-    counts = Counter(cue for _, cue, _ in events)
+    counts = Counter(cue for _, cue, *_ in events)
     positions = {k: [] for k in specs}
-    for timestamp, cue, priority in events:
-        positions[cue].append({"at_ms": timestamp, "priority": priority})
-    important = Counter(cue for _, cue, priority in events if priority == "important")
+    for timestamp, cue, priority, *attrs in events:
+        positions[cue].append({"at_ms": timestamp, "priority": priority, **(attrs[0] if attrs else {})})
+    important = Counter(cue for _, cue, priority, *_ in events if priority == "important")
     for cue, spec in specs.items():
         intent_hash = _digest(spec)
         prev = decisions.get(cue)
@@ -271,12 +279,12 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
     from .event_preview import render_event_comparison, render_event_preview
     take_index = Counter()
     placement, assignments = [], []
-    for at, cue, _ in events:
+    for at, cue, _, *attrs in events:
         if cue in matches:
             bank = matches[cue]
             i = take_index[cue] % len(bank)
-            placement.append((at, bank[i]))
-            assignments.append({"at_ms": at, "cue": cue, "take": rows[cue]["match"]["takes"][i]["file"]})
+            placement.append((at, bank[i], *attrs))
+            assignments.append({"at_ms": at, "cue": cue, "take": rows[cue]["match"]["takes"][i]["file"], **(attrs[0] if attrs else {})})
             take_index[cue] += 1
     bed = _read(ambience, MAX_AMBIENCE) if ambience else None
     ref = _read(reference, MAX_AMBIENCE) if reference else None
@@ -320,7 +328,8 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
                                                                "stale" if saved_choice else "unrecorded"}
     heard = {cue: set() for cue in matches}
     for event in assignments:
-        heard[event["cue"]].add(event["take"])
+        if event.get("gain", 1) > 0:
+            heard[event["cue"]].add(event["take"])
     for cue in matches:
         rows[cue]["auditioned_takes"] = sorted(heard[cue])
         rows[cue]["bank_files"] = [f"takes/{cue}/{take['file']}" for take in rows[cue]["match"]["takes"]]
