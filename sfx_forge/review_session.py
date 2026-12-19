@@ -16,6 +16,7 @@ from .paths import validate_name, workspace_root
 from .review_media import create_phone_preview
 
 FORMAT = "sfx-studio-review-session-v1"
+PENDING = "sfx-studio-resolution-pending-v1"
 PROMPT = "Listen to both versions. Reply first, second, or neither."
 _CHOICES = {k: value for value, keys in (
     ("1", ("1", "one", "first", "the first", "the first one", "version 1", "version one")),
@@ -147,6 +148,21 @@ def resolve_session(session_dir, *, choice, expected_session, bundle=None, reaso
     try:
         prior = session / "resolved.json"
         _require(not os.path.lexists(prior), "session was already resolved; prepare a new review to choose again")
+        pending_path = session / ".resolve-pending.json"
+        pending = None
+        if os.path.lexists(pending_path):
+            pending = _data(pending_path, 4096)
+            _require(isinstance(pending, dict)
+                     and set(pending) == {"format", "pair_sha256", "choice", "bundle"}
+                     and pending["format"] == PENDING and pending["pair_sha256"] == snap["pair"]
+                     and pending["choice"] in ("prefer-candidate", "keep-current", "neither")
+                     and (pending["bundle"] is None or isinstance(pending["bundle"], str)),
+                     "invalid pending resolution record")
+            same_target = (target is not None and pending["bundle"] is not None
+                           and Path(pending["bundle"]).resolve() == target.resolve())
+            _require(pending["choice"] == outcome and
+                     (same_target if target is not None else pending["bundle"] is None),
+                     "an interrupted export has a pending decision; resolve with the same choice and output bundle")
         with TemporaryDirectory(dir=session) as folder:
             tmp = Path(folder)
             choice_doc = {"format": CHOICE, "pair_sha256": snap["pair"], "choice": outcome,
@@ -182,10 +198,23 @@ def resolve_session(session_dir, *, choice, expected_session, bundle=None, reaso
                         _require(target.is_file() and not target.is_symlink() and _hash(target) == bundle_sha,
                                  "output bundle already exists with different content; choose a new path")
                     else:
+                        if pending is None:
+                            # The pending decision and destination precede publication so a
+                            # retry cannot settle the same session differently.
+                            pending_tmp = tmp / "pending.json"
+                            pending_tmp.write_bytes(_encode({
+                                "format": PENDING, "pair_sha256": snap["pair"],
+                                "choice": outcome, "bundle": str(target),
+                            }))
+                            os.link(pending_tmp, pending_path)
                         os.link(data, target)
             receipt = tmp / "resolved.json"
             receipt.write_bytes(_encode(result))
             os.link(receipt, prior)
+            try:
+                pending_path.unlink(missing_ok=True)
+            except OSError:
+                pass
             return result
     finally:
         unlock()

@@ -359,6 +359,17 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
                         "candidate": preview_hash, "duration_ms": duration, "events": events,
                         "intents": specs, "assignments": assignments})
         order = ["reference", "candidate"] if int(pair[0], 16) % 2 == 0 else ["candidate", "reference"]
+        if approve and reviewed_pair is not None:
+            # The browser plays these neutral presentation copies, not preview/reference.
+            for version, role in enumerate(order, 1):
+                data = reference_wav if role == "reference" else wav
+                name = f"version-{version}.wav"
+                try:
+                    shown_version = _read(reviewed_dir / name, MAX_REVIEW_BYTES)
+                except OSError as exc:
+                    raise RequestRejected(f"the audition {name} audio is missing; prepare a fresh comparison") from exc
+                _require(hashlib.sha256(shown_version).hexdigest() == hashlib.sha256(data).hexdigest(),
+                         f"the audition {name} audio changed since it was heard; prepare a fresh comparison")
         current_choice = None
         if saved_choice and saved_choice["pair_sha256"] == pair:
             _require(bool(placement) or saved_choice["choice"] != "prefer-candidate",
