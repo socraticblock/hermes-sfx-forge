@@ -26,6 +26,9 @@ sfx-forge = "sfx_forge.cli:main"
 [tool.setuptools]
 packages = ["sfx_forge"]
 
+[tool.setuptools.package-data]
+sfx_forge = ["request_desk.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--import-mode=importlib"

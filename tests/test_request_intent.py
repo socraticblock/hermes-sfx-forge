@@ -1,0 +1,45 @@
+import pytest
+
+from sfx_forge.request_intent import interpret_request
+
+
+@pytest.mark.parametrize(("text", "material", "gait"), [
+    ("footsteps on gravel", "gravel", None),
+    ("GRAVEL footfalls!", "gravel", None),
+    ("Please give me the sound of walking on a stone floor.", "stone", "walk"),
+    ("Could you find me running footsteps on wood?", "wood", "run"),
+    ("I would like footsteps on a wooden floor", "wood", None),
+    ("a walk across gravel", "gravel", "walk"),
+    ("wooden floor steps", "wood", None),
+])
+def test_positive(text, material, gait):
+    assert interpret_request(text) == {
+        "status": "understood", "action": "step", "material": material, "gait": gait, "reasons": []}
+
+
+@pytest.mark.parametrize("text", [
+    "footsteps", "footsteps on stone or gravel", "walking and running on wood",
+    "sword impact on stone", "gravelling footsteps", "woodwind running", "footsteps on pebbles",
+    "heavy boots walking on wet stone", "footsteps on gravel, not wood", "no gravel footsteps",
+    "bow release then footsteps on gravel", "sprint on gravel", "99 steps on stone",
+    "three gravel footsteps", "footsteps on gravel x3", "give me a few samples of gravel steps",
+    "stone steps plus reverb", "footsteps on gravel/stone", "running on snowy gravel",
+    "", "   ", None, "x" * 321,
+])
+def test_fail_closed(text):
+    result = interpret_request(text)
+    assert result["status"] == "needs-clarification"
+    assert result["reasons"]
+
+
+def test_unstated_gait_and_unidentified_surface_are_not_guessed():
+    assert interpret_request("footsteps on clay")["material"] is None
+    assert interpret_request("footsteps")["gait"] is None
+    assert interpret_request("walking over stone and wood")["material"] is None
+    assert interpret_request("walking or running on gravel")["gait"] is None
+    assert interpret_request("not gravel footsteps")["material"] is None
+
+
+def test_rejected_extra_requirements_are_explained():
+    reasons = " ".join(interpret_request("two footsteps on wet gravel")["reasons"])
+    assert "counts" in reasons and "wet" in reasons

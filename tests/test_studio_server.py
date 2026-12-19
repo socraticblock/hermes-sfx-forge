@@ -1,0 +1,152 @@
+import hashlib
+from http.client import HTTPConnection
+import json
+from threading import Thread
+
+import numpy as np
+import pytest
+from scipy.io import wavfile
+
+from sfx_forge import studio_server
+
+
+@pytest.fixture
+def desk(tmp_path):
+    with studio_server._make_server(root=tmp_path, library="library") as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def _http(desk, method, path, *, body=None, headers=None):
+    with_close = HTTPConnection("127.0.0.1", desk.server_port, timeout=3)
+    try:
+        with_close.request(method, path, body=body, headers=headers or {})
+        response = with_close.getresponse()
+        return response.status, dict(response.getheaders()), response.read()
+    finally:
+        with_close.close()
+
+
+def _post(desk, description="footsteps on gravel", render=False, **changed_headers):
+    return _http(desk, "POST", "/api/request",
+                 body=json.dumps({"description": description, "render": render}),
+                 headers={"Origin": desk.origin, "X-Studio-Token": desk.token,
+                          "Content-Type": "application/json", **changed_headers})
+
+
+def _recordings(root):
+    library, source = root / "library", root / "source"
+    library.mkdir()
+    source.mkdir()
+    wav = source / "test.wav"
+    t = np.arange(48000) / 48000
+    wavfile.write(wav, 48000, (2000 * np.sin(2 * np.pi * (180*t + 60*t*t))).astype(np.int16))
+    metadata = {"title": "Test data", "author": "Fixture",
+                "url": "https://example.com/test", "license": "CC0-1.0",
+                "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+                "kind": "recorded", "sha256": hashlib.sha256(wav.read_bytes()).hexdigest()}
+    recipe = {
+        "format": "recorded-foley-recipe-v1", "event": "gravel-walk", "sources": {"test": metadata},
+        "takes": [{"id": f"take-{i}", "layers": [
+            {"source": "test", "first": start, "end": start + 9000, "offset_ms": 0, "gain_db": 0}
+        ]} for i, start in enumerate((0, 12000, 24000))],
+    }
+    manifest = {
+        "format": "recorded-foley-request-library-v1",
+        "sets": [{"id": "gravel-walk", "action": "step", "material": "gravel", "gait": "walk",
+                  "folder": "source", "default": True, "reason": "Test fixture, not sample assets."}],
+    }
+    (library / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (source / "manifest.json").write_text(json.dumps(recipe), encoding="utf-8")
+
+
+def test_ready_page_and_host_boundary(desk):
+    assert desk.server_address[0] == "127.0.0.1"
+    code, headers, body = _http(desk, "GET", "/")
+    assert code == 200 and desk.token.encode() in body
+    assert "__STUDIO_TOKEN__" not in body.decode()
+    assert headers["Cache-Control"] == "no-store"
+    assert headers["Cross-Origin-Resource-Policy"] == "same-origin"
+    assert "Access-Control-Allow-Origin" not in headers
+    assert _http(desk, "GET", "/", headers={"Host": "example.test"})[0] == 403
+    assert _http(desk, "GET", "/library/manifest.json")[0] == 404
+    assert _http(desk, "GET", "/audio/" + "0" * 32 + "/unused.wav")[0] == 404
+
+
+@pytest.mark.parametrize("header,value", [("Origin", "http://example.test"), ("Origin", "null"),
+                                           ("X-Studio-Token", "0" * 64),
+                                           ("Host", "localhost")])
+def test_post_requires_exact_credentials(desk, header, value, monkeypatch):
+    monkeypatch.setattr(studio_server, "handle_request", lambda *_a, **_k: pytest.fail("called"))
+    assert _post(desk, render=True, **{header: value})[0] == 403
+
+
+@pytest.mark.parametrize("body,expected", [
+    (b"x" * 4097, 413),
+    (b"\xff", 400),
+    (b'{"description":"steps","render":0}', 400),
+    (b'{"description":"steps","render":true,"folder":"override"}', 400),
+    (b'{"description":"steps","render":false,"render":true}', 400),
+])
+def test_body_is_bounded_and_strict(desk, body, expected, monkeypatch):
+    monkeypatch.setattr(studio_server, "handle_request", lambda *_a, **_k: pytest.fail("called"))
+    headers = {"Origin": desk.origin, "X-Studio-Token": desk.token, "Content-Type": "application/json"}
+    assert _http(desk, "POST", "/api/request", body=body, headers=headers)[0] == expected
+
+
+def test_plan_no_match_and_render_only_id_scoped_audio(desk):
+    _recordings(desk.root)
+    code, _, body = _post(desk)
+    assert code == 200 and json.loads(body)["status"] == "planned"
+    code, _, body = _post(desk, "running on gravel", True)
+    assert code == 200 and json.loads(body)["status"] == "no-match"
+    assert not list(desk.root.glob("studio-*"))
+
+    code, _, body = _post(desk, render=True)
+    result = json.loads(body)
+    assert code == 200 and result["status"] == "rendered"
+    takes = result["manifest"]["takes"]
+    assert len(takes) == 3
+    for take in takes:
+        url = take["preview_url"]
+        code, headers, audio = _http(desk, "GET", url)
+        assert code == 200 and audio[:4] == b"RIFF"
+        assert headers["Content-Type"] == "audio/wav"
+        assert hashlib.sha256(audio).hexdigest() == take["sha256"]
+        code, headers, partial = _http(desk, "GET", url, headers={"Range": "bytes=0-3"})
+        assert code == 206 and partial == b"RIFF"
+        assert headers["Content-Range"] == f"bytes 0-3/{len(audio)}"
+        assert _http(desk, "GET", url, headers={"Range": "bytes=999999-1000000"})[0] == 416
+        assert _http(desk, "GET", url.rsplit("/", 1)[0] + "/test.wav")[0] == 404
+
+
+def test_hashed_preview_retention_is_bounded(desk, monkeypatch):
+    _recordings(desk.root)
+    monkeypatch.setattr(studio_server, "_MAX_PREVIEW_PACKS", 1)
+    _, _, body = _post(desk, render=True)
+    first = json.loads(body)["manifest"]["takes"][0]["preview_url"]
+    _, _, body = _post(desk, render=True)
+    second = json.loads(body)["manifest"]["takes"][0]["preview_url"]
+    assert first != second and _http(desk, "GET", first)[0] == 404
+    assert _http(desk, "GET", second)[0] == 200
+    assert len(list(desk.root.glob("studio-*"))) == 2
+
+
+def test_preview_reads_require_verified_local_wav(desk, monkeypatch):
+    _recordings(desk.root)
+    original = studio_server.handle_request
+
+    def workflow(*args, **kwargs):
+        result = original(*args, **kwargs)
+        rendered = kwargs["root"] / kwargs["folder"] / result["manifest"]["takes"][0]["file"]
+        rendered.write_bytes(b"not the verified wav")
+        return result
+
+    monkeypatch.setattr(studio_server, "handle_request", workflow)
+    assert _post(desk, render=True)[0] == 500
+    assert not desk.previews

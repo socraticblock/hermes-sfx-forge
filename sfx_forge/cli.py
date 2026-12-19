@@ -10,6 +10,7 @@ from pathlib import Path
 from .core import RequestRejected, generate_pack, verify_file, verify_pack
 from .paths import PathRejected, workspace_root
 from .presets import preset_names
+from .cue_plans import cue_names, cue_plan
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -46,6 +47,22 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--limit", type=int, default=8)
     c.add_argument("--json", action="store_true")
 
+    design = sub.add_parser("cue-plan", help="show a curated game cue design brief, not audio")
+    design.add_argument("cue", choices=cue_names())
+    design.add_argument("--json", action="store_true")
+
+    request = sub.add_parser("studio", help="resolve a plain-language sound request to curated recordings")
+    request.add_argument("description")
+    request.add_argument("--library", required=True)
+    request.add_argument("--root", default=None)
+    request.add_argument("--folder", help="render only when an output folder is provided")
+    request.add_argument("--json", action="store_true")
+
+    server = sub.add_parser("studio-serve", help="open the private local request studio on loopback")
+    server.add_argument("--library", required=True)
+    server.add_argument("--root", default=None)
+    server.add_argument("--port", type=int, default=0)
+
     sub.add_parser("presets", help="list preset names")
     return p
 
@@ -67,6 +84,17 @@ def main(argv: list[str] | None = None) -> int:
                           f"{cue['sample_count']:6} samples  {cue['sha256'][:12]}  "
                           f"{'pass' if cue['passed'] else 'FAIL'}")
             return 0 if manifest["passed"] else 1
+        if args.command == "cue-plan":
+            plan = cue_plan(args.cue)
+            if args.json:
+                print(json.dumps(plan, indent=2, sort_keys=True))
+            else:
+                print(f"{plan['cue']}: {plan['goal']}")
+                print(f"Start from {plan['approach']}. Not a rendered asset.")
+                for variant in plan["variants"]:
+                    print(f"- {variant['name']}: {variant['reason']}")
+                print(f"Reject if: {plan['reject_if']}")
+            return 0
         if args.command == "foley":
             from .foley import render_foley
             result = render_foley(args.source_folder, args.folder, root=args.root)
@@ -83,6 +111,24 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{result['matched']} matches; {result['excluded_metadata']} excluded")
                 for entry in result["matches"]:
                     print(f"{entry['id']}: {entry['recording']['title']} / {entry['recording']['author']}")
+            return 0
+        if args.command == "studio":
+            from .request_workflow import handle_request
+            result = handle_request(args.description, library=args.library, root=args.root, folder=args.folder)
+            if args.json:
+                print(json.dumps(result, indent=2, sort_keys=True))
+            else:
+                print(f"{result['status']}: {result['reason']}")
+                for assumption in result["assumptions"]:
+                    print(assumption)
+                if result["selected"]:
+                    print(f"{result['selected']['id']}: {result['selected']['reason']}")
+                if result["status"] == "rendered":
+                    print(f"Rendered {len(result['manifest']['takes'])} takes to {result['folder']}")
+            return 0 if result["status"] in ("planned", "rendered") else 3
+        if args.command == "studio-serve":
+            from .studio_server import serve_studio
+            serve_studio(root=args.root, library=args.library, port=args.port)
             return 0
         if args.command == "verify":
             if args.folder:

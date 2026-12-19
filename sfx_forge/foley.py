@@ -126,8 +126,16 @@ def _layer(layer, inputs):
     return int(round(offset_ms * RATE / 1000)), x * (10 ** (gain / 20))
 
 
+def _take(take):
+    _require(isinstance(take, dict) and set(take) in ({"id", "layers"}, {"id", "layers", "reason"}),
+             "invalid take fields")
+    if "reason" in take:
+        _text(take["reason"], "take rationale")
+    return take
+
+
 def _render(take, inputs):
-    _object(take, "id layers", "take")
+    _take(take)
     take_id = validate_name(take["id"])
     _require(isinstance(take["layers"], list) and 1 <= len(take["layers"]) <= 2,
              "a take needs one or two layers")
@@ -149,11 +157,14 @@ def _render(take, inputs):
     buffer = io.BytesIO()
     wavfile.write(buffer, RATE, pcm)
     data = buffer.getvalue()
-    return data, {"id": take_id, "file": take_id + ".wav", "sha256": _sha(data),
-                  "layers": take["layers"], "qa": qa}
+    entry = {"id": take_id, "file": take_id + ".wav", "sha256": _sha(data),
+             "layers": take["layers"], "qa": qa}
+    if "reason" in take:
+        entry["reason"] = take["reason"]
+    return data, entry
 
 
-def render_foley(source_folder, folder, *, root=None):
+def render_foley(source_folder, folder, *, root=None, curated_event=None):
     """Read an explicit local recipe, then write a separate no-overwrite pack."""
     source_folder = validate_name(source_folder)
     folder = validate_name(folder)
@@ -171,6 +182,29 @@ def render_foley(source_folder, folder, *, root=None):
         sources, takes = recipe["sources"], recipe["takes"]
         _require(isinstance(sources, dict) and 1 <= len(sources) <= 4, "one to four sources required")
         _require(isinstance(takes, list) and 1 <= len(takes) <= 6, "one to six takes required")
+        if curated_event is not None:
+            _require(recipe["event"] == curated_event, "curated set and recipe event do not match")
+            _require(len(takes) == 3, "a request set needs exactly three curated contacts")
+            origins, ranges = set(), {}
+            for take in takes:
+                _take(take)
+                layers = take["layers"]
+                _require(isinstance(layers, list) and len(layers) == 1,
+                         "this request pilot requires one real recorded contact per take")
+                layer = _object(layers[0], "source first end offset_ms gain_db", "curated contact")
+                source_id = validate_name(layer["source"])
+                _require(source_id in sources, f"unknown source: {source_id}")
+                meta = sources[source_id]
+                validate_recording_metadata(source_id, meta)
+                origins.add((meta["author"], meta["url"]))
+                # Different file IDs pointing to the same bytes are still one input timeline.
+                intervals = ranges.setdefault(meta["sha256"], [])
+                first = _integer(layer["first"], 0, 100_000_000, "first")
+                end = _integer(layer["end"], first + 1, 100_000_000, "end")
+                _require(not any(first < hi and lo < end for lo, hi in intervals),
+                         "curated contacts must use separate source ranges")
+                intervals.append((first, end))
+            _require(len(origins) == 1, "curated contacts must come from one credited recording")
         inputs = {validate_name(k): _source(fd, k, v) for k, v in sources.items()}
         rendered = [_render(take, inputs) for take in takes]
     entries = [entry for _, entry in rendered]

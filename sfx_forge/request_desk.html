@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="studio-token" content="__STUDIO_TOKEN__">
+<title>Agent SFX Studio · Sound Request</title>
+<style>
+:root{color-scheme:dark;--bg:#181a18;--panel:#222623;--ink:#f4efe3;--muted:#b9c1b6;--line:#465048;--accent:#dbb97b;--alert:#f0b394}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:780px;margin:auto;padding:clamp(18px,5vw,52px)}header{margin-bottom:24px}
+.eyebrow{margin:0 0 6px;color:var(--accent);font:650 .75rem/1.45 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase}
+h1{font:normal clamp(2.4rem,7vw,4.25rem)/1 Georgia,serif;margin:0 0 .36em}h2{font-size:1.2rem;margin:0 0 6px}p{margin:0 0 12px}
+.small{font-size:.86rem;color:var(--muted)}section,form{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:clamp(14px,4vw,22px);margin-bottom:12px;min-width:0}
+label{display:block;font-weight:650;margin-bottom:6px}input,button{font:inherit}
+input{width:100%;padding:10px 12px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:7px;min-height:44px}
+button{min-height:44px;border:1px solid var(--line);border-radius:8px;padding:7px 15px;background:var(--accent);color:#211b12;font-weight:700;cursor:pointer}button.secondary{background:transparent;color:var(--ink)}button:disabled{opacity:.5;cursor:not-allowed}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.actions{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+.choices{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.choices button{padding:5px 10px;color:var(--muted);background:transparent;font-weight:500;font-size:.83rem}
+#status{min-height:1.5em;color:var(--muted)}#status[data-problem=true]{color:var(--alert)}
+#tags{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}#tags span{font-size:.82rem;padding:3px 10px;border-radius:20px;border:1px solid var(--line);color:var(--accent)}
+.row{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}audio{display:block;width:100%;height:44px;margin-top:6px}
+ul{padding-left:20px;margin-top:0}.source{overflow-wrap:anywhere;border-top:1px solid var(--line);padding-top:12px;margin-top:14px}
+a{color:var(--accent)}
+[hidden]{display:none!important}@media(max-width:430px){.actions button{flex:1 1 45%}section,form{border-radius:10px}}
+</style>
+</head>
+<body><main>
+<header><p class="eyebrow">Agent SFX Studio / local request pilot</p><h1>Make a sound request</h1><p>Find a fitting set of recorded sounds and hear why it was selected.</p><p class="small">Runs on this computer. No upload, account, or hidden sound substitutions.</p></header>
+<form id="request-form">
+<label for="description">What should the player hear?</label>
+<input id="description" maxlength="320" type="text" autocomplete="off" spellcheck="false" placeholder="Footsteps on gravel" aria-describedby="supported" required>
+<p class="small" id="supported">This pilot understands footsteps, surface, and walk or run. The local library decides which sets are available.</p>
+<div class="actions"><button id="find" type="submit">Find a set</button><button id="render" class="secondary" type="button" disabled>Render 3 takes</button></div>
+<div class="choices" aria-label="Example requests"><button type="button" data-description="footsteps on gravel">Gravel footsteps</button><button type="button" data-description="running footsteps on gravel">Gravel running</button><button type="button" data-description="footsteps on stone">Stone footsteps</button></div>
+</form>
+<p id="status" role="status" aria-live="polite">Enter a cue to see what matches.</p>
+<section id="result" hidden aria-labelledby="result-title">
+<p class="eyebrow" id="result-label"></p><h2 id="result-title"></h2><p id="reason"></p>
+<div id="tags" aria-label="Interpreted sound"></div><ul id="details"></ul><div id="takes"></div>
+<div class="source" id="sources" hidden><h2>Recording credits</h2><ul id="source-list"></ul></div>
+</section>
+</main>
+<script>
+"use strict";
+const $=name=>document.getElementById(name);
+const token=document.querySelector('meta[name="studio-token"]').content;
+let busy=false, planned=null;
+const packet=()=> $("description").value.trim();
+function setStatus(s,problem=false){$("status").textContent=s;$("status").dataset.problem=problem?"true":"false";}
+function controls(){$("find").disabled=busy;$("render").disabled=busy||!planned||planned!==packet();$("description").readOnly=busy;}
+function appendText(parent,tag,s){const node=document.createElement(tag);node.textContent=s;parent.appendChild(node);return node;}
+function discard(){planned=null;$("result").hidden=true;$("takes").replaceChildren();$("sources").hidden=true;$("source-list").replaceChildren();controls();}
+function display(data){
+  const {status,intent={},selected}=data, rendered=status==="rendered", ok=rendered||status==="planned";
+  $("result").hidden=false;
+  $("result-label").textContent=rendered?"Ready to audition":ok?"Exact set match":"No audio rendered";
+  $("result-title").textContent=ok?selected.id.replaceAll("-"," ").replace(/^./,c=>c.toUpperCase()):"No exact set";
+  $("reason").textContent=data.reason||"No result was returned.";
+  $("tags").replaceChildren();
+  for(const part of [intent.action,intent.material,intent.gait])if(part)appendText($("tags"),"span",part);
+  $("details").replaceChildren();
+  const details=[...(data.assumptions||[]),...(intent.reasons||[])];
+  if(selected?.reason)details.push(selected.reason);
+  for(const line of details)appendText($("details"),"li",line);
+  if(!rendered)return;
+  const rows=data.manifest?.takes||[];
+  for(const [i,take] of rows.entries()){
+    const row=document.createElement("div");row.className="row";$("takes").appendChild(row);
+    appendText(row,"strong","Take "+String(i+1).padStart(2,"0")+" · "+take.id);
+    if(take.reason)appendText(row,"p",take.reason).className="small";
+    const source=take.preview_url;
+    if(typeof source==="string"&&/^\/audio\/[a-z0-9_-]+\/[a-z0-9_-]+\.wav$/.test(source)){
+      const a=document.createElement("audio");a.controls=true;a.preload="metadata";a.src=source;
+      a.setAttribute("aria-label","Play take "+(i+1));a.addEventListener("play",()=>{for(const other of $("takes").querySelectorAll("audio"))if(other!==a)other.pause();});
+      row.appendChild(a);
+    }else{appendText(row,"p","Exported; preview unavailable.");}
+  }
+  $("sources").hidden=false;
+  appendText($("takes"),"p","Output pack: "+data.folder).className="small";
+  for(const source of Object.values(data.manifest?.sources||{})){
+    const li=appendText($("source-list"),"li",source.author+" · "+source.title+" · "+source.license);
+    try{const u=new URL(source.url);if(u.protocol==="https:"){const a=appendText(li,"a"," Original source");a.href=u.href;a.target="_blank";a.rel="noopener noreferrer";}}catch(_){}
+  }
+}
+async function submit(render){
+  if(busy)return;
+  const description=packet();
+  if(!description||(render&&planned!==description))return;
+  discard();busy=true;controls();setStatus(render?"Preparing and verifying the three takes…":"Checking your request against the local library…");
+  try{
+    const response=await fetch("/api/request",{method:"POST",mode:"same-origin",headers:{"Content-Type":"application/json","X-Studio-Token":token},body:JSON.stringify({description,render})});
+    const data=await response.json();
+    if(!response.ok){setStatus(data.error||"The studio couldn't complete this request.",true);return;}
+    display(data);
+    if(data.status==="planned"){planned=description;setStatus("Found an exact match. Ready to render.");}
+    else if(data.status==="rendered"){setStatus("Three WAVs rendered and verified.");}
+    else setStatus("No substitute was selected.",true);
+  }catch(_){setStatus("The local studio could not respond. Check that it is still running.",true);}
+  finally{busy=false;controls();}
+}
+$("request-form").addEventListener("submit",e=>{e.preventDefault();submit(false);});
+$("render").addEventListener("click",()=>submit(true));
+$("description").addEventListener("input",()=>{discard();setStatus("Find a set for the updated request.");});
+for(const b of document.querySelectorAll("[data-description]"))b.addEventListener("click",()=>{
+  if(busy)return;$("description").value=b.dataset.description;submit(false);
+});
+</script></body></html>

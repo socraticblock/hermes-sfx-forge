@@ -11,7 +11,9 @@ so the two interfaces cannot drift.
 
 The main tools below still synthesize by default. The optional, agent-agnostic
 `foley` CLI handles local recorded takes without changing the Hermes plugin or
-installing anything into a game. See [the pilot quickstart](FOLEY_PILOT.md).
+installing anything into a game. It includes a local request desk that deliberately
+returns no audio when there is no exact curated match. See [the pilot
+quickstart](FOLEY_PILOT.md) and [product direction](PRODUCT.md).
 
 ## What the synthesis tools are not
 

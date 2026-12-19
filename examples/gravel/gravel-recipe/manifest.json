@@ -1,0 +1,58 @@
+{
+  "format": "recorded-foley-recipe-v1",
+  "event": "gravel-walk",
+  "sources": {
+    "sardin-gravel-0510": {
+      "title": "Footsteps on gravels #1",
+      "author": "Joseph Sardin",
+      "url": "https://bigsoundbank.com/steps-on-gravels-s0510.html",
+      "acquired_from": "https://bigsoundbank.com/UPLOAD/bwf-en/0510.wav",
+      "representation": "original",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license": "CC0-1.0",
+      "kind": "recorded",
+      "sha256": "346f52d1529a960a849d480aba5de9fb0819936aeb85238c58cdb90a504bdbb8"
+    }
+  },
+  "takes": [
+    {
+      "id": "gravel-01",
+      "layers": [
+        {
+          "source": "sardin-gravel-0510",
+          "first": 319920,
+          "end": 335040,
+          "offset_ms": 0,
+          "gain_db": 0
+        }
+      ],
+      "reason": "A softer lead-in followed by a longer gravel tail."
+    },
+    {
+      "id": "gravel-02",
+      "layers": [
+        {
+          "source": "sardin-gravel-0510",
+          "first": 366480,
+          "end": 378720,
+          "offset_ms": 0,
+          "gain_db": -2.5
+        }
+      ],
+      "reason": "A more immediate main contact, lightly reduced in level to sit alongside the others."
+    },
+    {
+      "id": "gravel-03",
+      "layers": [
+        {
+          "source": "sardin-gravel-0510",
+          "first": 405360,
+          "end": 427680,
+          "offset_ms": 0,
+          "gain_db": 0
+        }
+      ],
+      "reason": "A separate contact with a slower build and a longer natural decay."
+    }
+  ]
+}
