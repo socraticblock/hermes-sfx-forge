@@ -116,3 +116,23 @@ pinned even if the catalog default changes. Changed, new and missing material
 stays visible; existing approvals are not replaced unless you explicitly
 approve a candidate. A no-output run prints just the report. Nothing writes to
 the game or calls an LLM.
+
+### Compare against a current cue without changing the game
+
+For a fairer listen, export a **cue-only** reference WAV aligned to the exact
+same start and duration as the event trace. Add a separate, cue-free context
+bed. Both inputs must be mono 44.1 kHz PCM16. Do not use a reference containing
+the ambience as well, or the bed will play twice.
+
+```sh
+sfx-forge studio-events trace.json --root examples/gravel --library request-library \
+  --reference-track current-cues.wav --reference-credit 'Current game cue, isolated capture' \
+  --ambience clean-bed.wav --ambience-credit 'Captured game ambience' \
+  --ambience-gain 0 --out /tmp/sfx-compare --json
+```
+
+Use 0 dB only for a bed already at its intended level. The player in
+`review.html` switches A/B at the same point and uses the same ambience and
+one shared peak-safety adjustment. It does not infer loudness or approve a
+mix. Match the cues beforehand if you want to compare texture rather than level;
+only share tracks and context audio you have permission to share.

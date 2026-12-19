@@ -135,7 +135,8 @@ def _resolve(spec, previous, index, workspace, cache):
 
 
 def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewed=None,
-               ambience=None, ambience_credit=None, output=None):
+               ambience=None, ambience_credit=None, output=None,
+               reference=None, reference_credit=None, ambience_gain_db=-18.0):
     """Preview a trace; only explicitly approved IDs enter the saved decision file."""
     label, duration, events, specs = _load_trace(trace)
     if ambience_credit is not None:
@@ -143,6 +144,15 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
                  and 1 <= len(ambience_credit.strip()) <= 500
                  and not any(ord(c) < 32 for c in ambience_credit), "valid ambience credit requires --ambience")
         ambience_credit = ambience_credit.strip()
+    if reference_credit is not None:
+        _require(reference is not None and isinstance(reference_credit, str)
+                 and 1 <= len(reference_credit.strip()) <= 500
+                 and not any(ord(c) < 32 for c in reference_credit), "valid reference credit requires --reference-track")
+        reference_credit = reference_credit.strip()
+    _require(reference is None or output is not None, "--reference-track requires --out")
+    _require(ambience_gain_db == -18.0 or (reference is not None and ambience is not None),
+             "--ambience-gain requires both --reference-track and --ambience")
+
     decisions = _load_approvals(approvals)
     review_tokens = {}
     if approve:
@@ -225,7 +235,7 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
     if output is None:
         _require(ambience is None, "--ambience requires --out")
         return report
-    from .event_preview import render_event_preview
+    from .event_preview import render_event_comparison, render_event_preview
     take_index = Counter()
     placement, assignments = [], []
     for at, cue, _ in events:
@@ -236,13 +246,27 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
             assignments.append({"at_ms": at, "cue": cue, "take": rows[cue]["match"]["takes"][i]["file"]})
             take_index[cue] += 1
     bed = _read(ambience, MAX_AMBIENCE) if ambience else None
-    wav, stats = render_event_preview(duration, placement, ambience=bed)
+    ref = _read(reference, MAX_AMBIENCE) if reference else None
+    reference_wav = None
+    if ref is not None:
+        reference_wav, wav, stats = render_event_comparison(
+            duration, placement, reference=ref, ambience=bed, ambience_gain_db=ambience_gain_db)
+    else:
+        wav, stats = render_event_preview(duration, placement, ambience=bed)
     preview_hash = hashlib.sha256(wav).hexdigest()
     report["playback"] = {"file": "preview.wav", "sha256": preview_hash, "stats": stats,
                           "assignments": assignments,
                           "ambience": {"sha256": hashlib.sha256(bed).hexdigest(),
                                        "credit": ambience_credit, "license_verified": False}
                                       if bed is not None else None}
+    if reference_wav is not None:
+        report["playback"]["reference"] = {
+            "file": "reference.wav", "preview_sha256": hashlib.sha256(reference_wav).hexdigest(),
+            "source_sha256": hashlib.sha256(ref).hexdigest(), "credit": reference_credit,
+            "license_verified": False, "same_context_bed": bed is not None,
+            "notes": "Timing and context are shared. Individual cue loudness was not automatically matched.",
+        }
+
     heard = {cue: set() for cue in matches}
     for event in assignments:
         heard[event["cue"]].add(event["take"])
@@ -252,6 +276,8 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
     output = Path(output)
     output.mkdir(exist_ok=False)
     (output / "preview.wav").write_bytes(wav)
+    if reference_wav is not None:
+        (output / "reference.wav").write_bytes(reference_wav)
     for cue, bank in matches.items():
         dst = output / "takes" / cue
         dst.mkdir(parents=True)
@@ -305,6 +331,14 @@ def _review_html(report):
     bed = report["playback"]["ambience"]
     context = (f'<p>Context bed: {escape(bed["credit"] or "uncredited local recording")}. '
                'Confirm you can share the bed before distributing the mix.</p>') if bed else ""
+    reference = report["playback"].get("reference")
+    comparison = ""
+    if reference:
+        credit = escape(reference["credit"] or "uncredited local reference")
+        comparison = (f'<div role="group" aria-label="Compare at the same time">'
+                      '<button type="button" data-track="reference.wav" aria-pressed="false">A: Reference</button> '
+                      '<button type="button" data-track="preview.wav" aria-pressed="true">B: Candidate</button></div>'
+                      f'<p>Switches at the same point. Reference: {credit}.</p>')
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{label}</title>
 <style>body{{max-width:40em;margin:2em auto;padding:0 1em;background:#19201f;color:#edf2eb;
@@ -313,16 +347,35 @@ button{{min-height:44px;padding:.3em .65em;margin:.25em .15em 0 0;background:#2f
 button:focus-visible,summary:focus-visible{{outline:2px solid #e7d095;outline-offset:2px}}
 </style>
 </head><body><h1>{label}</h1><p>{summary}</p>
-<audio id="timeline" controls preload="metadata" src="preview.wav"></audio>{context}
+{comparison}<audio id="timeline" controls preload="metadata" src="preview.wav"></audio>{context}
 <h2>Cues to check</h2><ul>{listing}</ul>{reuse}
 <p>Listen for timing and clarity. Unmatched cues are not substituted. This does not change the game.</p>
 <p><a href="report.json">Full report and credits</a> · <a href="review-receipt.json">Review receipt</a> · <a href="approvals.json">Saved decisions</a></p>
 <script>
 const timeline=document.getElementById("timeline");
+const switches=[...document.querySelectorAll("[data-track]")];
+let pending=null;
+timeline.addEventListener("loadedmetadata",()=>{{
+  if(!pending||timeline.getAttribute("src")!==pending.track)return;
+  const change=pending;pending=null;
+  timeline.currentTime=Math.min(change.at,Math.max(0,timeline.duration-.02));
+  if(change.playing)timeline.play().catch(()=>{{}});
+}});
+for(const control of switches){{
+  control.addEventListener("click",()=>{{
+    const track=control.dataset.track;
+    if(track===timeline.getAttribute("src"))return;
+    pending={{track,at:pending?.at??timeline.currentTime,playing:pending?.playing??!timeline.paused}};
+    for(const button of switches)button.setAttribute("aria-pressed",String(button===control));
+    timeline.src=track;
+  }});
+}}
 for(const button of document.querySelectorAll("[data-at]")){{
   button.addEventListener("click",()=>{{
     const seek=()=>{{timeline.currentTime=Math.max(0,Number(button.dataset.at)/1000-.35);timeline.play().catch(()=>{{}});}};
-    if(timeline.readyState>0)seek();else timeline.addEventListener("loadedmetadata",seek,{{once:true}});
+    if(pending){{
+      pending.at=Math.max(0,Number(button.dataset.at)/1000-.35);pending.playing=true;
+    }}else if(timeline.readyState>0)seek();else timeline.addEventListener("loadedmetadata",seek,{{once:true}});
   }});
 }}
 for(const player of document.querySelectorAll("audio")){{

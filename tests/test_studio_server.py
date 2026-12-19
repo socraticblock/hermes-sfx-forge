@@ -449,3 +449,28 @@ def test_review_keeps_gap_times_and_notes_ambience_provenance(tmp_path):
     html = (review / "review.html").read_text()
     assert "Listen at 0:03.800" in html and "Hear all 3 takes (1 in timeline)" in html
     assert "Context bed: Local test bed" in html
+
+
+def test_event_review_compares_aligned_tracks_and_keeps_candidate_receipt(tmp_path):
+    _recordings(tmp_path)
+    trace = _trace(tmp_path, steps=1)
+    reference, bed = tmp_path / "cue-track.wav", tmp_path / "bed.wav"
+    rate = 44100
+    x = np.zeros(round(4.2 * rate), dtype=np.int16)
+    x[4410:8000] = 2000
+    wavfile.write(reference, rate, x)
+    wavfile.write(bed, rate, np.full(len(x), 80, dtype=np.int16))
+    review = tmp_path / "paired"
+    report = run_events(trace, root=tmp_path, library="library", reference=reference,
+                        reference_credit="Existing cue recording", ambience=bed,
+                        ambience_credit="Local ambience", ambience_gain_db=0., output=review)
+    playback = report["playback"]
+    assert playback["reference"]["same_context_bed"] and playback["stats"]["ambience_gain_db"] == 0
+    recorded = (review / "reference.wav").read_bytes()
+    assert playback["reference"]["preview_sha256"] == hashlib.sha256(recorded).hexdigest()
+    assert playback["sha256"] == hashlib.sha256((review / "preview.wav").read_bytes()).hexdigest()
+    assert playback["reference"]["preview_sha256"] != playback["sha256"]
+    html = (review / "review.html").read_text()
+    assert 'A: Reference' in html and 'B: Candidate' in html and 'Existing cue recording' in html
+    receipt = json.loads((review / "review-receipt.json").read_text())
+    assert receipt["preview_sha256"] == playback["sha256"]

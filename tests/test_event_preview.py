@@ -10,7 +10,7 @@ from scipy.signal import resample_poly
 
 from sfx_forge.core import RequestRejected
 from sfx_forge.event_preview import (
-    MAX_CUES, MAX_DURATION_MS, RATE, render_event_preview,
+    MAX_CUES, MAX_DURATION_MS, RATE, render_event_comparison, render_event_preview,
 )
 
 
@@ -116,3 +116,75 @@ class TestEventPreview(unittest.TestCase):
             with self.subTest(duration=duration, ambience=bool(ambience)):
                 with self.assertRaises(RequestRejected):
                     render_event_preview(duration, cues, ambience=ambience)
+
+class TestEventComparison(unittest.TestCase):
+    def test_identical_cues_remain_identical_with_same_bed(self):
+        stem = np.zeros(26460, dtype="<i2")
+        hit = _tone(70, amp=5000)
+        stem[4410:4410+hit.size] = hit
+        bed = _wav(_tone(600, hz=177, amp=14000))
+        cues = [(100, _wav(hit))]
+        ref, candidate, stats = render_event_comparison(600, cues, reference=_wav(stem),
+                                                        ambience=bed, ambience_gain_db=-12.5)
+        self.assertEqual(ref, candidate)
+        self.assertEqual(stats["ambience_gain_db"], -12.5)
+        self.assertEqual(stats["sample_count"], 26460)
+        self.assertEqual(stats["cue_count"], 1)
+        self.assertEqual(stats["comparison"]["reference_sample_peak_dbfs"], stats["sample_peak_dbfs"])
+        self.assertEqual((ref, candidate, stats),
+                         render_event_comparison(600, cues, reference=_wav(stem),
+                                                 ambience=bed, ambience_gain_db=-12.5))
+        json.dumps(stats, allow_nan=False)
+
+    def test_reference_peak_trims_candidate_by_the_same_factor(self):
+        stem = np.zeros(22050, dtype="<i2")
+        stem[:4410] = _tone(100, amp=32760)
+        hit = _tone(42, amp=4800)
+        ref, candidate, stats = render_event_comparison(500, [(200, _wav(hit))], reference=_wav(stem))
+        report = stats["comparison"]
+        gain = report["shared_gain_linear"]
+        self.assertLess(gain, 1.0)
+        self.assertEqual(stats["peak_trim_db"], report["shared_peak_trim_db"])
+        np.testing.assert_array_equal(_samples(candidate)[8820:8820+hit.size],
+                                      np.rint(hit * gain))
+        for wav in (ref, candidate):
+            pcm = _samples(wav).astype(np.float64)/32768
+            self.assertLessEqual(np.max(np.abs(resample_poly(pcm,4,1))),10 ** (-1/20))
+        self.assertLessEqual(report["reference_estimated_true_peak_dbtp"], -1.0)
+
+    def test_candidate_peak_trims_quiet_reference_by_the_same_factor(self):
+        stem = np.zeros(22050, dtype="<i2")
+        stem[4410:6174] = _tone(40)
+        wav = _wav(_tone(100, amp=24000))
+        ref, candidate, stats = render_event_comparison(500, [(100, wav)]*3, reference=_wav(stem))
+        gain = stats["comparison"]["shared_gain_linear"]
+        self.assertLess(gain, 1.0)
+        np.testing.assert_array_equal(_samples(ref)[4410:6174], np.rint(stem[4410:6174] * gain))
+        self.assertLessEqual(stats["estimated_true_peak_dbtp"], -1.0)
+
+    def test_equal_bed_in_silent_regions_and_explicit_fixed_gain(self):
+        stem = np.zeros(17640, dtype="<i2")
+        stem[8820:10143] = _tone(30, amp=5000)
+        hit = _tone(20, amp=7000)
+        bed = _tone(90, hz=123, amp=12000)
+        ref, candidate, stats = render_event_comparison(
+            400, [(250, _wav(hit))], reference=_wav(stem), ambience=_wav(bed), ambience_gain_db=-6)
+        a, b = _samples(ref), _samples(candidate)
+        np.testing.assert_array_equal(a[:8820], b[:8820])
+        np.testing.assert_array_equal(a[500:1500], np.rint(bed[500:1500] * 10 ** (-6 / 20)))
+        self.assertFalse(np.any(a[len(bed):8820]))
+        self.assertEqual(stats["peak_trim_db"], 0.0)
+        self.assertIsNotNone(stats["ambience_gain_db"])
+        self.assertNotEqual(a.tolist(), b.tolist())
+
+    def test_rejects_reference_format_length_and_gain(self):
+        good = _wav(_tone(200))
+        for ref in (None, _wav(_tone(100)), _wav(_tone(201)), good[:-2],
+                    _wav(_tone(200), rate=48000), _wav(_tone(200), channels=2)):
+            with self.assertRaises(RequestRejected):
+                render_event_comparison(200, [], reference=ref)
+        for gain in ("-18", False, float("nan"), float("inf"), -36.001, 0.01):
+            with self.assertRaises(RequestRejected):
+                render_event_comparison(200, [], reference=good, ambience_gain_db=gain)
+        for gain in (-36, 0):
+            render_event_comparison(200, [], reference=good, ambience_gain_db=gain)

@@ -78,16 +78,13 @@ def _db(value: float) -> float:
     return round(20 * math.log10(max(value, 1e-6)), 4)
 
 
-def render_event_preview(duration_ms, cues, *, ambience=None):
-    """Mix fixed cue onsets and an optional unlooped −18 dB local bed.
-
-    Cues are (integer milliseconds, WAV bytes), native mono signed 16-bit PCM.
-    This measures digital peaks after one shared safety trim, not audibility
-    in a particular listening environment or masking by the supplied bed.
-    """
+def _preview_length(duration_ms: int) -> int:
     if type(duration_ms) is not int or not 1 <= duration_ms <= MAX_DURATION_MS:
         raise RequestRejected(f"preview duration must be an integer in 1–{MAX_DURATION_MS} ms")
-    length = _samples(duration_ms)
+    return _samples(duration_ms)
+
+
+def _mix_cues(duration_ms, length, cues):
     result = np.zeros(length, dtype=np.float64)
     count = cropped = 0
     try:
@@ -109,40 +106,107 @@ def render_event_preview(duration_ms, cues, *, ambience=None):
         count += 1
         cropped += int(usable < cue.size)
 
-    bed_cropped = False
-    if ambience is not None:
-        bed = _read_pcm(ambience, max_ms=MAX_DURATION_MS, name="ambience")
-        usable = min(bed.size, length)
-        bed_cropped = usable < bed.size
-        bed = bed[:usable]
-        edge = min(usable // 2, _samples(BED_EDGE_FADE_MS))
-        if edge:
-            ramp = _fade(edge)
-            bed[:edge] *= ramp
-            bed[-edge:] *= ramp[::-1]
-        result[:usable] += bed * 10 ** (AMBIENCE_GAIN_DB / 20)
+    return result, count, cropped
 
+
+def _read_bed(ambience, length, gain_db):
+    if ambience is None:
+        return None, False
+    bed = _read_pcm(ambience, max_ms=MAX_DURATION_MS, name="ambience")
+    usable = min(bed.size, length)
+    cropped = usable < bed.size
+    bed = bed[:usable]
+    edge = min(usable // 2, _samples(BED_EDGE_FADE_MS))
+    if edge:
+        ramp = _fade(edge)
+        bed[:edge] *= ramp
+        bed[-edge:] *= ramp[::-1]
+    return bed * 10 ** (gain_db / 20), cropped
+
+
+def _finish_edges(result, bed):
+    if bed is not None:
+        result[:bed.size] += bed
     # One bounded fade on the audition copy only; source takes stay untouched.
-    fade_count = min(length, _samples(END_FADE_MS))
+    fade_count = min(result.size, _samples(END_FADE_MS))
     result[-fade_count:] *= _fade(fade_count)[::-1]
-    _, true_peak = _peak(result)
-    gain = min(1.0, _PEAK_TARGET / true_peak) if true_peak else 1.0
+
+
+def _safe_gain(peak):
+    return min(1.0, _PEAK_TARGET / peak) if peak else 1.0
+
+
+def _encode_preview(result, gain):
     pcm = np.rint(result * gain * _PCM_SCALE).astype("<i2")
     sample_peak, true_peak = _peak(pcm.astype(np.float64) / _PCM_SCALE)
     if true_peak > 10 ** (PEAK_CEILING_DBTP / 20):
         raise RequestRejected("attained preview peak exceeds the safety ceiling")
-    stats = {
+    return _write_pcm(pcm), _db(sample_peak), _db(true_peak)
+
+
+def _candidate_stats(duration_ms, length, cue_count, cropped, bed, bed_cropped,
+                     ambience_gain_db, shared_gain, sample_peak, true_peak):
+    return {
         "duration_ms": duration_ms,
-        "sample_count": int(pcm.size),
+        "sample_count": length,
         "sample_rate": RATE,
-        "cue_count": count,
+        "cue_count": cue_count,
         "cropped_cue_count": cropped,
-        "ambience": ambience is not None,
-        "ambience_gain_db": AMBIENCE_GAIN_DB if ambience is not None else None,
+        "ambience": bed is not None,
+        "ambience_gain_db": ambience_gain_db if bed is not None else None,
         "ambience_cropped": bed_cropped,
         "peak_ceiling_dbtp": PEAK_CEILING_DBTP,
-        "peak_trim_db": _db(gain),
-        "sample_peak_dbfs": _db(sample_peak),
-        "estimated_true_peak_dbtp": _db(true_peak),
+        "peak_trim_db": _db(shared_gain),
+        "sample_peak_dbfs": sample_peak,
+        "estimated_true_peak_dbtp": true_peak,
     }
-    return _write_pcm(pcm), stats
+
+
+def render_event_preview(duration_ms, cues, *, ambience=None):
+    """Mix fixed cue onsets and an optional unlooped −18 dB local bed.
+
+    Cues are (integer milliseconds, WAV bytes), native mono signed 16-bit PCM.
+    This measures digital peaks after one shared safety trim, not audibility
+    in a particular listening environment or masking by the supplied bed.
+    """
+    length = _preview_length(duration_ms)
+    result, count, cropped = _mix_cues(duration_ms, length, cues)
+    bed, bed_cropped = _read_bed(ambience, length, AMBIENCE_GAIN_DB)
+    _finish_edges(result, bed)
+    gain = _safe_gain(_peak(result)[1])
+    wav, sample_peak, true_peak = _encode_preview(result, gain)
+    return wav, _candidate_stats(duration_ms, length, count, cropped, bed, bed_cropped,
+                                 AMBIENCE_GAIN_DB, gain, sample_peak, true_peak)
+
+
+def render_event_comparison(duration_ms, cues, *, reference, ambience=None,
+                            ambience_gain_db=AMBIENCE_GAIN_DB):
+    """Mix an explicit cue-only reference against the same-duration cue timeline.
+
+    The reference must already use the same timeline, in mono native PCM16.
+    A separately supplied, cue-free bed is applied identically to both sides.
+    A single digital-peak safety gain is shared; no loudness matching is applied.
+    """
+    length = _preview_length(duration_ms)
+    if type(ambience_gain_db) not in (float, int) or not -36 <= ambience_gain_db <= 0:
+        raise RequestRejected("ambience gain must be a number from −36 to 0 dB")
+    ambience_gain_db = float(ambience_gain_db)
+    ref = _read_pcm(reference, max_ms=MAX_DURATION_MS, name="reference")
+    if ref.size != length:
+        raise RequestRejected(f"reference must have exactly {length} samples for this timeline")
+    candidate, count, cropped = _mix_cues(duration_ms, length, cues)
+    bed, bed_cropped = _read_bed(ambience, length, ambience_gain_db)
+    _finish_edges(ref, bed)
+    _finish_edges(candidate, bed)
+    gain = _safe_gain(max(_peak(ref)[1], _peak(candidate)[1]))
+    ref_wav, ref_sample_peak, ref_true_peak = _encode_preview(ref, gain)
+    wav, sample_peak, true_peak = _encode_preview(candidate, gain)
+    stats = _candidate_stats(duration_ms, length, count, cropped, bed, bed_cropped,
+                             ambience_gain_db, gain, sample_peak, true_peak)
+    stats["comparison"] = {
+        "reference_sample_peak_dbfs": ref_sample_peak,
+        "reference_estimated_true_peak_dbtp": ref_true_peak,
+        "shared_peak_trim_db": _db(gain),
+        "shared_gain_linear": gain,
+    }
+    return ref_wav, wav, stats
