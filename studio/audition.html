@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>Agent SFX Studio · Listening Desk</title>
+<style>
+:root{color-scheme:dark;--bg:#161817;--panel:#1e2220;--ink:#f2eee3;--muted:#b8beb3;--line:#424c44;--accent:#d9ba81;--dark:#272119}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:clamp(20px,5vw,48px)}header{margin-bottom:28px}.tag{margin:0 0 4px;color:var(--accent);font:600 .75rem/1.5 system-ui,sans-serif;letter-spacing:.13em;text-transform:uppercase}
+h1{font:normal clamp(2.35rem,7vw,4rem)/1.0 Georgia,serif;margin:0 0 .4em}h2{font-size:1rem;margin:0 0 10px}
+p{margin:0 0 10px}.small{font-size:.86rem;color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px;min-width:0}.panel strong{color:var(--accent)}
+button,input,select{font:inherit}input[type=file]{width:100%;font-size:.86rem;color:var(--ink)}input[type=file]::file-selector-button,button{border:1px solid var(--line);border-radius:8px;background:#282f2a;color:var(--ink);min-height:44px;padding:6px 12px;cursor:pointer}
+input[type=file]::file-selector-button{margin-right:8px}button.primary{background:var(--accent);color:var(--dark);font-weight:700;border-color:var(--accent)}button:disabled{opacity:.48;cursor:not-allowed}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.controls,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.actions{margin-top:16px}.controls label{font-size:.9rem}.controls input[type=checkbox]{accent-color:var(--accent);width:18px;height:18px;vertical-align:middle}.controls select{border:1px solid var(--line);border-radius:6px;padding:8px;color:var(--ink);background:var(--bg)}
+#status{min-height:1.5em;margin-top:12px;font-size:.9rem;color:var(--muted)}#answer{color:var(--accent);overflow-wrap:anywhere}
+#level-note{margin-top:10px}.bank-info{margin-top:8px;overflow-wrap:anywhere}
+@media(max-width:540px){.grid{grid-template-columns:1fr;gap:0}.actions button{flex:1 1 42%;font-size:.88rem}.controls{gap:10px}main{padding:18px}}
+</style>
+</head>
+<body><main>
+<header><p class="tag">Agent SFX Studio / offline pilot</p><h1>Listening desk</h1><p>Compare two sound sets at the same rhythm. Add the same room sound beneath both if it helps you judge.</p><p class="small">Files stay on this device. Nothing uploads or changes your source files.</p></header>
+<div class="grid">
+<section class="panel" aria-labelledby="a-title"><h2 id="a-title">Reference A</h2><label class="small" for="bank-a">Select 1–6 short PCM WAV takes</label><input id="bank-a" type="file" multiple accept=".wav,audio/wav,audio/x-wav"><p class="small bank-info" id="a-info">No takes selected.</p></section>
+<section class="panel" aria-labelledby="b-title"><h2 id="b-title">Candidate B</h2><label class="small" for="bank-b">Select 1–6 short PCM WAV takes</label><input id="bank-b" type="file" multiple accept=".wav,audio/wav,audio/x-wav"><p class="small bank-info" id="b-info">No takes selected.</p></section>
+</div>
+<section class="panel" aria-labelledby="env-title"><h2 id="env-title">Optional ambience</h2><label class="small" for="bed">Select one PCM WAV background (at least 10 seconds)</label><input id="bed" type="file" accept=".wav,audio/wav,audio/x-wav"><p class="small bank-info" id="bed-info">Dry comparison.</p>
+<div class="controls"><label for="bed-level">Ambience level <output id="bed-value" for="bed-level">24%</output></label><input id="bed-level" type="range" min="0" max="60" step="1" value="24"></div></section>
+<section class="panel" aria-labelledby="play-title"><h2 id="play-title">Compare</h2>
+<div class="controls"><label for="cadence">Cadence</label><select id="cadence"><option value="2.86">2.86 per second</option><option value="2">2 per second</option><option value="1">1 per second</option></select>
+<label><input type="checkbox" id="balance" checked> Approximate level match</label></div>
+<p class="small" id="level-note">Level match adjusts the whole take set, not individual hits. Check the result by ear.</p>
+<div class="actions"><button id="play-a" type="button" disabled>Play A</button><button id="play-b" type="button" disabled>Play B</button>
+<button class="primary" id="blind" type="button" disabled>Play blind pair</button><button id="stop" type="button" disabled>Stop</button><button id="reveal" type="button" disabled>Reveal order</button></div>
+<p id="status" role="status" aria-live="polite">Load reference and candidate takes to begin.</p><p id="answer" aria-live="polite"></p>
+</section>
+</main>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+const cfg={maxFiles:6,maxTakeBytes:4*1024*1024,maxBedBytes:24*1024*1024,steps:8,pause:1.05};
+const bank={a:[],b:[],bed:[]},versions={a:0,b:0,bed:0},pending={a:false,b:false,bed:false};
+let context=null,run=null,answer=null,generation=0;
+function ctx(){
+  if(!context){const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw new Error("This browser does not support local Web Audio.");context=new Audio();}
+  return context;
+}
+function controls(){
+  const warming=pending.a||pending.b||pending.bed;
+  el("play-a").disabled=warming||!bank.a.length;
+  el("play-b").disabled=warming||!bank.b.length;
+  el("blind").disabled=warming||!bank.a.length||!bank.b.length;
+  el("stop").disabled=!run;
+  el("reveal").disabled=!!run||!answer;
+}
+function halt(announce=false){
+  generation++;
+  if(run){clearInterval(run.ticker);for(const node of run.nodes){
+    try{if(typeof node.stop==="function")node.stop();}catch(_){}node.disconnect();
+  }if(run.master)run.master.disconnect();run=null;}
+  controls();if(announce){answer=null;el("answer").textContent="";el("status").textContent="Stopped.";controls();}
+}
+function checkWav(bytes,isBed){
+  const v=new DataView(bytes);
+  const tag=(i,t)=>[...t].every((c,k)=>v.getUint8(i+k)===c.charCodeAt(0));
+  if(v.byteLength<44||!tag(0,"RIFF")||!tag(8,"WAVE"))throw new Error("This pilot loads PCM WAV files only.");
+  const limit=v.getUint32(4,true)+8;
+  if(limit>v.byteLength||limit<44)throw new Error("Incomplete WAV file.");
+  let fmt=null,length=null;
+  for(let i=12;i+8<=limit;){
+    const n=v.getUint32(i+4,true),at=i+8;
+    if(at+n>limit)throw new Error("Incomplete WAV chunk.");
+    if(tag(i,"fmt ")&&n>=16){
+      const type=v.getUint16(at,true),channels=v.getUint16(at+2,true),rate=v.getUint32(at+4,true),
+        block=v.getUint16(at+12,true),bits=v.getUint16(at+14,true);
+      if(type!==1||channels<1||channels>2||rate<8000||rate>96000||![16,24,32].includes(bits)||block!==channels*bits/8)
+        throw new Error("Use a mono or stereo signed PCM WAV at 8–96 kHz.");
+      fmt={rate,block};
+    }
+    if(tag(i,"data"))length=n;
+    if(fmt&&length!==null)break;
+    i=at+n+(n%2);
+  }
+  if(!fmt||!length||length%fmt.block)throw new Error("Missing or incomplete PCM audio.");
+  const seconds=length/(fmt.rate*fmt.block);
+  if(isBed?(seconds<10||seconds>120):(seconds<.02||seconds>2))
+    throw new Error(isBed?"Ambience must be 10–120 seconds.":"Takes must be 20 ms to 2 seconds each.");
+}
+async function load(key,files){
+  const rev=++versions[key];halt();
+  answer=null;el("answer").textContent="";pending[key]=true;bank[key]=[];controls();
+  const info=el(key+"-info"),isBed=key==="bed";
+  if(!files.length){pending[key]=false;info.textContent=isBed?"Dry comparison.":"No takes selected.";controls();return;}
+  info.textContent="Reading audio…";
+  try{
+    if(files.length>(isBed?1:cfg.maxFiles))throw new Error(isBed?"Select one ambience recording.":"Select at most six takes.");
+    if(files.some(f=>!f.size||f.size>(isBed?cfg.maxBedBytes:cfg.maxTakeBytes)))throw new Error(isBed?"Ambience must be 24 MB or smaller.":"Each take must be 4 MB or smaller.");
+    const audio=ctx(),decoded=[];
+    for(const file of files.sort((a,b)=>a.name.localeCompare(b.name))){
+      const bytes=await file.arrayBuffer();checkWav(bytes,isBed);
+      const data=await audio.decodeAudioData(bytes);
+      if(rev!==versions[key])return;
+      if(data.numberOfChannels>2)throw new Error("Use a mono or stereo file.");
+      if(isBed?(data.duration<10||data.duration>120):(data.duration<.02||data.duration>2))throw new Error(isBed?"Ambience must be 10–120 seconds.":"Takes must be 20 ms to 2 seconds each.");
+      decoded.push({name:file.name,data});
+    }
+    if(rev===versions[key]){
+      bank[key]=decoded;info.textContent=isBed?decoded[0].name:decoded.length+" "+(decoded.length===1?"take":"takes")+" loaded.";
+      el("status").textContent=bank.a.length&&bank.b.length?"Ready to compare.":"Load the other set for a blind pair.";
+    }
+  }catch(error){
+    if(rev===versions[key]){info.textContent="Not loaded. "+(error.message||"The file could not be decoded.");el("status").textContent="Check the selected audio files.";}
+  }finally{if(rev===versions[key]){pending[key]=false;controls();}}
+}
+function energy(take){
+  // Estimate from the loudest short window in a phone-relevant band. No EQ is applied to playback.
+  const d=take.data,rate=d.sampleRate, samples=d.getChannelData(0), other=d.numberOfChannels>1?d.getChannelData(1):null;
+  const lo=1-Math.exp(-2*Math.PI*300/rate),hi=1-Math.exp(-2*Math.PI*3000/rate),size=Math.round(.10*rate);
+  let slow=0,fast=0,sum=0,max=0,n=0;
+  for(let i=0;i<samples.length;i++){const v=other?(samples[i]+other[i])*.5:samples[i];slow+=(v-slow)*lo;fast+=(v-slow-fast)*hi;sum+=fast*fast;n++;
+    if(n===size||i===samples.length-1){max=Math.max(max,sum/size);sum=0;n=0;}
+  }
+  return Math.sqrt(max);
+}
+function peak(take){
+  let p=0;const d=take.data,a=d.getChannelData(0),b=d.numberOfChannels>1?d.getChannelData(1):null;
+  for(let i=0;i<a.length;i++)p=Math.max(p,Math.abs(b?(a[i]+b[i])*.5:a[i]));
+  return p;
+}
+function matching(){
+  const gains={a:1,b:1};
+  if(!el("balance").checked||!bank.a.length||!bank.b.length)return gains;
+  const m={};for(const k of ["a","b"]){const vals=bank[k].map(energy).sort((x,y)=>x-y);m[k]=vals.length%2?vals[vals.length>>1]:(vals[vals.length/2-1]+vals[vals.length/2])/2;}
+  if(m.a<1e-5||m.b<1e-5)return gains;
+  const loud=m.a>m.b?"a":"b";
+  gains[loud]=Math.max(.08,Math.min(m.a,m.b)/m[loud]);
+  return gains;
+}
+function playSource(buffer,at,gain,owner,fade=0,duration=null){
+  const audio=ctx(),node=audio.createBufferSource(),amp=audio.createGain();node.buffer=buffer;
+  node.connect(amp);amp.connect(owner.master);owner.nodes.push(node,amp);
+  if(fade&&duration){amp.gain.setValueAtTime(0,at);amp.gain.linearRampToValueAtTime(gain,at+fade);
+    amp.gain.setValueAtTime(gain,at+duration-fade);amp.gain.linearRampToValueAtTime(0,at+duration);
+  }else amp.gain.value=gain;
+  if(duration)node.start(at,0,duration);else node.start(at);
+}
+async function play(kind){
+  halt();answer=null;el("answer").textContent="";const rev=generation;
+  if(pending.a||pending.b||pending.bed|| (kind==="blind"?(!bank.a.length||!bank.b.length):!bank[kind].length))return;
+  try{
+    const audio=ctx();await audio.resume();if(rev!==generation||document.hidden)return;
+    const order=kind==="blind"?(Math.random()<.5?["a","b"]:["b","a"]):[kind];
+    const step=1/Number(el("cadence").value),gain=matching();
+    const comparisonBanks=bank.a.length&&bank.b.length?["a","b"]:order;
+    const tail=Math.max(...comparisonBanks.flatMap(k=>bank[k].map(x=>x.data.duration)),.25);
+    const segment=(cfg.steps-1)*step+tail+.16,total=order.length*segment+(order.length-1)*cfg.pause;
+    const bedGain=bank.bed.length?Number(el("bed-level").value)/100:0;
+    const start=audio.currentTime+.12;
+    const owner={nodes:[],master:audio.createGain(),ticker:null};run=owner;
+    owner.master.channelCount=1;owner.master.channelCountMode="explicit";
+    const maxPeak=Math.max(...comparisonBanks.flatMap(k=>bank[k].map(x=>peak(x)*gain[k])),.001);
+    const overlaps=Math.max(1,Math.min(cfg.steps,Math.ceil(tail/step)));
+    // Conservative shared headroom: no compressor differences between A and B.
+    owner.master.gain.value=Math.min(.82,.82/(maxPeak*overlaps+(bank.bed.length?peak(bank.bed[0])*bedGain:0)));
+    owner.master.connect(audio.destination);
+    for(const [i,k] of order.entries()){
+      const at=start+i*(segment+cfg.pause);
+      if(bedGain)playSource(bank.bed[0].data,at,bedGain,owner,.035,segment);
+      for(let t=0;t<cfg.steps;t++){
+        const item=bank[k][t%bank[k].length];
+        playSource(item.data,at+.08+t*step,gain[k],owner);
+      }
+    }
+    const note=()=>{const elapsed=audio.currentTime-start,idx=elapsed>=segment+cfg.pause?1:0;
+      const label=kind==="blind"?"Clip "+(idx+1)+" of 2":"Playing "+kind.toUpperCase();
+      const status=(kind==="blind"&&elapsed>=segment&&elapsed<segment+cfg.pause)?"Next clip…":label+(bedGain?" · with ambience":" · dry");
+      if(el("status").textContent!==status)el("status").textContent=status;
+    };
+    const tick=()=>{
+      if(run!==owner)return;
+      if(document.hidden||audio.state!=="running"){halt(true);return;}
+      if(audio.currentTime<start+total){note();return;}
+      halt();answer=kind==="blind"?order:null;
+      el("status").textContent=answer?"Comparison complete. Decide before revealing the order.":"Playback complete.";controls();
+    };
+    tick();if(run===owner)owner.ticker=setInterval(tick,80);controls();
+  }catch(error){if(rev===generation){halt();el("status").textContent=error.message||"Playback could not start.";}}
+}
+for(const k of ["a","b"])el("bank-"+k).addEventListener("change",e=>load(k,[...e.target.files]));
+el("bed").addEventListener("change",e=>load("bed",[...e.target.files]));
+el("bed-level").addEventListener("input",()=>{el("bed-value").textContent=el("bed-level").value+"%";});
+el("play-a").addEventListener("click",()=>play("a"));el("play-b").addEventListener("click",()=>play("b"));
+el("blind").addEventListener("click",()=>play("blind"));el("stop").addEventListener("click",()=>halt(true));
+el("reveal").addEventListener("click",()=>{if(!answer||run)return;const label=k=>k==="a"?"A · Reference":"B · Candidate";
+  el("answer").textContent="1: "+label(answer[0])+"  |  2: "+label(answer[1]);});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)halt(!!run);});
+</script></body></html>

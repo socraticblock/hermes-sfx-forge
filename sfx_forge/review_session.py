@@ -1,0 +1,155 @@
+"""A local, blind listening handoff. Only the phone WAV and prompt go to the listener."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+from tempfile import TemporaryDirectory
+
+from .event_workflow import CHOICE, _data, run_events
+from .foley import _require
+from .game_export import export_approved
+from .paths import validate_name, workspace_root
+from .review_media import create_phone_preview
+
+FORMAT = "sfx-studio-review-session-v1"
+PROMPT = "Listen to both versions. Reply first, second, or neither."
+_CHOICES = {k: value for value, keys in (
+    ("1", ("1", "one", "first", "the first", "the first one", "version 1", "version one")),
+    ("2", ("2", "two", "second", "the second", "the second one", "version 2", "version two")),
+    ("keep-current", ("keep-current", "keep current", "keep the current sound")),
+    ("neither", ("neither", "neither one", "neither version")),
+) for k in keys}
+
+
+def _encode(obj):
+    return json.dumps(obj, sort_keys=True, ensure_ascii=True, allow_nan=False,
+                      separators=(",", ":")).encode("utf-8")
+
+
+def _id(obj):
+    return hashlib.sha256(_encode(obj)).hexdigest()
+
+
+def _hash(path, limit=64 * 1024 * 1024):
+    info = path.stat()
+    _require(stat.S_ISREG(info.st_mode) and info.st_size <= limit, "review file exceeds limits or is not a regular file")
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        n = 0
+        for chunk in iter(lambda: f.read(65536), b""):
+            n += len(chunk)
+            _require(n <= limit, "review file exceeds limits")
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _snapshot(report, receipt, cue):
+    rows = [row for row in report["cues"] if row["approval_token"] is not None]
+    _require([r["cue"] for r in rows] == [cue],
+             "prepare exactly one auditionable cue, matching the requested cue; nothing was approved")
+    complete = set(rows[0]["fully_presented_takes"])
+    _require(complete == {take["file"] for take in rows[0]["match"]["takes"]},
+             "review is incomplete: to audition every take, each needs a complete placement before the end fade")
+    play = report["playback"]
+    return {"pair": play["comparison"]["pair_sha256"], "order": play["comparison"]["order"],
+            "receipt": _hash(receipt), "reference": play["reference"],
+            "ambience": play["ambience"], "assignments": play["assignments"],
+            "bank": rows[0]["match"], "auditioned_takes": rows[0]["fully_presented_takes"]}
+
+
+def prepare_session(trace, *, library, root, reference, out, cue, ambience=None,
+                    ambience_gain_db=0, reference_credit=None, ambience_credit=None, review_note=None):
+    """Create an exclusive local session; a saved session_id identifies the exact audition."""
+    cue = validate_name(cue)
+    _require(reference is not None, "a current reference track is required")
+    dest = Path(out).absolute()
+    opts = {"root": str(workspace_root(root)), "library": validate_name(library),
+            "reference": str(Path(reference).resolve(strict=True)),
+            "ambience": str(Path(ambience).resolve(strict=True)) if ambience is not None else None,
+            "ambience_gain_db": ambience_gain_db if ambience is not None else -18.0,
+            "reference_credit": reference_credit, "ambience_credit": ambience_credit,
+            "review_note": review_note}
+    trace = str(Path(trace).resolve(strict=True))
+    dest.mkdir(exist_ok=False)
+    try:
+        review = dest / "review"
+        report = run_events(trace, **opts, output=review)
+        snap = _snapshot(report, review / "review-receipt.json", cue)
+        media = create_phone_preview(review, snap["order"], dest / "phone-review.wav")
+        state = {"format": FORMAT, "cue": cue, "trace": trace, "trace_sha256": _hash(Path(trace)),
+                 "session_path": str(dest.resolve()), "options": opts, "snapshot": snap, "media": media}
+        (dest / "session.json").write_bytes(_encode(state))
+    except BaseException:
+        shutil.rmtree(dest)
+        raise
+    return {"session_id": _id(state), "session_dir": str(dest), "cue": cue, "media": media,
+            "phone_preview": str(dest / "phone-review.wav"),
+            "level_check": report["playback"]["comparison"]["level_check"], "prompt": PROMPT}
+
+
+def resolve_session(session_dir, *, choice, expected_session, bundle=None, reason=None):
+    """Resolve an explicit ordinal against the pinned blind order, never installing audio."""
+    text = str(choice).strip().lower().rstrip(".!") if type(choice) in (str, int) else ""
+    pick = _CHOICES.get(text)
+    _require(pick is not None, "ambiguous choice; reply first, second, or neither")
+    _require(reason is None or (isinstance(reason, str) and len(reason) <= 500 and
+             all(ord(c) >= 32 or c in "\n\t" for c in reason)), "invalid comparison reason")
+    session = Path(session_dir).resolve(strict=True)
+    state = _data(session / "session.json", 4 * 1024 * 1024)
+    _require(isinstance(state, dict) and state.get("format") == FORMAT and _id(state) == expected_session
+             and state.get("session_path") == str(session), "wrong or stale review session")
+    snap = state["snapshot"]
+    _require(_hash(session / "phone-review.wav") == state["media"]["sha256"] and
+             _hash(session / "review" / "review-receipt.json") == snap["receipt"] and
+             _hash(Path(state["trace"])) == state["trace_sha256"], "review audio, trace or receipt changed")
+    outcome = (pick if pick in ("neither", "keep-current") else
+               {"candidate": "prefer-candidate", "reference": "keep-current"}[snap["order"][int(pick) - 1]])
+    candidate = outcome == "prefer-candidate"
+    _require(not candidate or bundle is not None, "candidate needs an explicit output bundle")
+    target = Path(bundle).absolute() if candidate else None
+    if target is not None:
+        _require(not target.resolve().is_relative_to(session),
+                 "deliver the approved bundle outside the private review session")
+    lock = session / ".resolving"
+    lock.mkdir()  # exclusive, never clobber another resolver
+    try:
+        prior = session / "resolved.json"
+        _require(not os.path.lexists(prior), "session was already resolved; prepare a new review to choose again")
+        with TemporaryDirectory(dir=session) as folder:
+            tmp = Path(folder)
+            choice_doc = {"format": CHOICE, "pair_sha256": snap["pair"], "choice": outcome,
+                          "reason": (reason or "").strip()}
+            (tmp / "choice.json").write_bytes(_encode(choice_doc))
+            review = tmp / "review"
+            report = run_events(state["trace"], **state["options"], output=review, decision=tmp / "choice.json",
+                                reviewed=session / "review" / "review-receipt.json",
+                                approve=(state["cue"],) if candidate else ())
+            fresh = _snapshot(report, review / "review-receipt.json", state["cue"])
+            _require(fresh == snap and report["playback"]["comparison"]["decision_status"] == "current",
+                     "review is stale; prepare a new comparison")
+            media = create_phone_preview(review, fresh["order"], tmp / "check.wav")
+            _require(media == state["media"], "phone comparison changed; prepare a fresh review")
+            result = {"session_id": expected_session, "cue": state["cue"], "choice": outcome,
+                      "version": int(pick) if pick in ("1", "2") else None,
+                      "status": "exported" if candidate else outcome, "bundle": None,
+                      "reason": choice_doc["reason"]}
+            if candidate:
+                # Atomic, exclusive publication of complete bytes in the target filesystem.
+                with TemporaryDirectory(dir=target.parent) as staged:
+                    data = Path(staged) / "bundle.zip"
+                    mapping = export_approved(review / "approvals.json", library=state["options"]["library"],
+                                              root=state["options"]["root"], trace=state["trace"],
+                                              cues=(state["cue"],), bundle=data)
+                    result.update(bundle=str(target), bundle_sha256=_hash(data),
+                                  cue_map=mapping, auditioned_takes=fresh["auditioned_takes"])
+                    os.link(data, target)
+            receipt = tmp / "resolved.json"
+            receipt.write_bytes(_encode(result))
+            os.link(receipt, prior)
+            return result
+    finally:
+        lock.rmdir()

@@ -1,16 +1,31 @@
-# hermes-sfx-forge
+# Game audio studio (preview)
 
-Deterministic, sample-free game sound effects with a delivery gate.
+Record or import gameplay events, audition matching sounds in context, and
+export the exact cues you approve. The preview is offline after setup and works
+with any coding agent, or none. It does not change a game on its own.
 
-Two tools, one implementation. `sfx_generate` renders short one-shot WAV cues from
-named presets and an explicit seed; `sfx_verify` checks files against a fixed gate
-and returns a machine-readable verdict. The command line calls the same functions,
-so the two interfaces cannot drift.
+**Start here:** [Compare a sound and try it in a tiny game](examples/first-run/README.md). For a single request, [try the gravel listening desk](examples/gravel/README.md#first-listen-from-a-fresh-checkout).
 
-## What this is not
+- `studio-serve`: browse your local catalog, request a sound, listen at gameplay pace, and keep its WAVs and recipe.
+- `studio-catalog`: list indexed sets and check whether their source files are present. A preview still verifies the files. The starter catalog only includes gravel footsteps; weapon and spell WAVs need a separate Foley recipe.
+- `studio-events`: audition a play session, find missing sounds, and pin reviewed cues.
+- [Browser scene capture](SCENE_CAPTURE.md): record real cue timing and two aligned audio tracks from an opted-in game.
+- `studio-review`: [prepare a phone comparison and carry the human choice through to an exact export](AGENT_REVIEW.md).
+- `studio-export`: package the pinned WAVs, cue map, credits and recipes for a game.
+- `studio` and `studio-spaces`: use the same sound bank and room settings from a shell.
+
+[Recorded Foley setup](FOLEY_PILOT.md) · [Product direction](PRODUCT.md) · [Roadmap](ROADMAP.md)
+
+## Existing SFX Forge tools
+
+The package and command names remain `hermes-sfx-forge` and `sfx-forge`.
+The two optional Hermes plugin commands still render and check short
+deterministic synthetic WAV cues. They are not required for the Studio.
+
+## What the synthesis tools are not
 
 - Not a model and not a song generator. There is no ML, no GPU and no network. Synthesis uses NumPy and SciPy for array math, noise filtering and inter-sample peak estimation.
-- Not a sampler. Every sample is synthesized; no audio assets ship with it.
+- The synthesis commands are sample-free; no audio assets ship with either mode.
 - Not a loudness meter. Integrated LUFS is deliberately absent: BS.1770 gates in
   400 ms blocks, and most one-shots are shorter than one block, so the measurement
   is undefined for them.

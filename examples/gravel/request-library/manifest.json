@@ -1,0 +1,14 @@
+{
+  "format": "recorded-foley-request-library-v1",
+  "sets": [
+    {
+      "id": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk",
+      "folder": "gravel-recipe",
+      "default": true,
+      "reason": "Three separate footfalls from the same credited outdoor gravel recording, kept dry and unpitched."
+    }
+  ]
+}

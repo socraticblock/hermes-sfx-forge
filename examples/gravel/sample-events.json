@@ -1,0 +1,104 @@
+{
+  "format": "sfx-studio-event-trace-v1",
+  "label": "Sample gravel route (simulated event fixture)",
+  "duration_ms": 6000,
+  "events": [
+    {
+      "at_ms": 400,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 750,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 1100,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 1450,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 1800,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 2150,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 3100,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 3450,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 3800,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 4150,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 4500,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 4850,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 5000,
+      "cue": "stone-land",
+      "action": "landing",
+      "material": "stone",
+      "priority": "important"
+    },
+    {
+      "at_ms": 5350,
+      "cue": "ui-focus",
+      "action": "focus",
+      "silent": true
+    }
+  ]
+}

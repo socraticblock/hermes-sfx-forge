@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="studio-token" content="__STUDIO_TOKEN__">
+<title>Game Audio Studio · Sound Request</title>
+<style>
+:root{color-scheme:dark;--bg:#181a18;--panel:#222623;--ink:#f4efe3;--muted:#b9c1b6;--line:#465048;--accent:#dbb97b;--alert:#f0b394}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:clamp(18px,5vw,52px)}header{margin-bottom:24px}
+.eyebrow{margin:0 0 6px;color:var(--accent);font:650 .75rem/1.45 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase}
+h1{font:normal clamp(2.4rem,7vw,4.25rem)/1 Georgia,serif;margin:0 0 .36em}h2{font-size:1.35rem;margin:0 0 6px}p{margin:0 0 12px}
+.small{font-size:.87rem;color:var(--muted)}section,form{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:clamp(14px,4vw,22px);margin-bottom:12px;min-width:0}
+label{display:block;font-weight:650;margin-bottom:6px}input,button{font:inherit}
+input{width:100%;padding:10px 12px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:7px;min-height:44px;margin-bottom:8px}
+button,.button{display:inline-flex;justify-content:center;align-items:center;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:7px 15px;background:var(--accent);color:#211b12;font-weight:700;cursor:pointer;text-decoration:none;text-align:center}
+button.secondary{background:transparent;color:var(--ink)}button:disabled{opacity:.5;cursor:not-allowed}
+button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible,.space-options input:focus-visible+span{outline:2px solid var(--accent);outline-offset:3px}
+.actions,.choices,.tags{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.choices button{padding:5px 10px;color:var(--muted);background:transparent;font-weight:500;font-size:.83rem}
+.status{min-height:1.5em;color:var(--muted)}.status[data-problem=true]{color:var(--alert)}
+#main-status{margin:14px 0 12px}#preview-status{margin:10px 0 0}
+.tags span{font-size:.82rem;padding:3px 10px;border-radius:20px;border:1px solid var(--line);color:var(--accent)}
+#playback{border-top:1px solid var(--line);margin-top:16px;padding-top:15px}
+fieldset{margin:14px 0 6px;padding:0;border:0;min-width:0}legend{padding:0;font-weight:650}
+.space-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:6px 0 8px}
+.space-options label{position:relative;margin:0;min-width:0;font-size:.83rem;line-height:1.3;text-align:center}
+.space-options input{position:absolute;width:1px;height:1px;min-height:0;opacity:0;margin:0;padding:0}
+.space-options span{display:flex;align-items:center;justify-content:center;min-height:44px;padding:5px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.space-options input:checked+span{border-color:var(--accent);color:var(--accent);background:var(--bg)}
+.space-options input:disabled+span{cursor:not-allowed;opacity:.5}
+#space-caption{margin:0}
+.beats{display:grid;grid-template-columns:repeat(8,1fr);gap:5px;margin:1px 0 8px;max-width:400px}
+.beats span{height:5px;border-radius:10px;background:var(--line)}.beats span.active{background:var(--accent)}
+details{overflow-wrap:anywhere;border-top:1px solid var(--line);padding-top:12px;margin-top:17px}
+summary{color:var(--muted);cursor:pointer;font-weight:650}ul{padding-left:20px;margin:7px 0 0}
+a:not(.button){color:var(--accent)}
+[hidden]{display:none!important}@media(max-width:430px){.actions button,.actions .button{flex:1 1 40%}section,form{border-radius:10px}}
+</style>
+</head>
+<body><main>
+<header><p class="eyebrow">Game Audio Studio</p><h1>Find the sound.</h1><p>Describe a game cue, hear it at pace, and keep it if it fits.</p></header>
+<form id="request-form">
+<label for="description">What should the player hear?</label>
+<input id="description" maxlength="320" type="text" autocomplete="off" spellcheck="false" placeholder="Footsteps on gravel" aria-describedby="supported" required>
+<p class="small" id="supported">Search supports footsteps, gate motions, lever pulls and chest openings when the matching recordings are installed. Weapon and spell requests are not searchable.</p>
+<details id="catalog"><summary>What’s in this local catalog?</summary>
+<p class="small" id="catalog-status" role="status">Checking local sets…</p><ul id="catalog-sets"></ul></details>
+<div class="actions"><button id="preview" type="submit">Preview sound</button></div>
+<div class="choices"><button type="button" data-description="footsteps on gravel">Try gravel footsteps</button></div>
+</form>
+<p id="main-status" class="status" role="status">Try “footsteps on gravel.”</p>
+<section id="result" hidden aria-labelledby="result-title">
+<p class="eyebrow" id="result-label"></p><h2 id="result-title"></h2><div id="playback" hidden>
+<div class="actions"><button id="listen" class="secondary" type="button">Play preview</button><button id="keep" type="button" hidden>Keep WAVs + credits</button></div>
+<div class="beats" id="beats" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+<p class="small" id="cadence"></p>
+<fieldset id="space">
+<legend>Space</legend>
+<div class="space-options">
+<label><input type="radio" name="room" value="dry" checked><span>Dry</span></label>
+<label><input type="radio" name="room" value="stone-corridor" disabled><span>Stone Corridor</span></label>
+<label><input type="radio" name="room" value="vaulted-chamber" disabled><span>Vaulted Chamber</span></label>
+</div>
+<p class="small" id="space-caption" aria-live="polite"></p>
+</fieldset>
+
+<p class="status small" id="preview-status" role="status"></p>
+<p class="small" id="keep-note" hidden>Keep saves dry WAVs and credits, plus settings for any selected room.</p>
+</div>
+<p id="reason"></p>
+<div class="choices" id="recovery" hidden><button type="button" id="simplify" hidden></button><a class="button secondary" id="source-help" hidden href="https://github.com/socraticblock/hermes-sfx-forge/blob/feat/agent-sfx-studio-foley-pilot/examples/gravel/README.md" target="_blank" rel="noopener noreferrer">Open setup guide</a></div>
+<div class="choices" id="intent-options" hidden></div>
+<div class="tags" id="tags" aria-label="Matched sound"></div><ul id="details" hidden></ul>
+<details id="sources" hidden><summary>Takes &amp; recording credits</summary><ul id="take-list"></ul><ul id="source-list"></ul></details>
+</section>
+</main>
+<script>
+"use strict";
+const $=name=>document.getElementById(name);
+const token=document.querySelector('meta[name="studio-token"]').content;
+const API_HEADERS={"Content-Type":"application/json","X-Studio-Token":token};
+const WAV_URL=/^\/audio\/[0-9a-f]{32}\/[a-z0-9][a-z0-9_-]{0,39}\.wav$/;
+const BUNDLE_URL=/^\/bundle\/[0-9a-f]{32}\.zip$/;
+// Fixed order avoids immediate repeats; the small audition adds no new takes.
+const TREAD=[0,1,2,0,2,1,0,1], beatDots=[...$("beats").children];
+const examples=[...document.querySelectorAll("[data-description]")];
+const spaceChoices=[...$("space").querySelectorAll('input[type="radio"]')];
+const SPACES={
+  dry:"No added reflections. The recorded takes stay unchanged.",
+  "stone-corridor":"Short stone reflections with a close, defined footfall.",
+  "vaulted-chamber":"A wider bloom and longer tail after each step."
+};
+const roomBuffers=new Map(), roomLoads=new Map();
+const wetSpaces=Object.keys(SPACES).filter(key=>key!=="dry");
+const ROOM_FADE=.025;
+let busy=false, preview=null, audio=null, play=null;
+function status(id,message,problem=false){$(id).textContent=message;$(id).dataset.problem=String(problem);}
+function controls(){
+  $("preview").disabled=busy;
+  $("description").readOnly=busy;
+  for(const b of examples)b.disabled=busy;
+  $("listen").textContent=play?"Stop":preview?.heard?"Play again":"Play preview";
+}
+function append(parent,tag,s){const node=document.createElement(tag);node.textContent=s;parent.appendChild(node);return node;}
+async function showCatalog(){
+  const message=$("catalog-status"), list=$("catalog-sets");
+  try{
+    const response=await fetch("/api/catalog",{mode:"same-origin",headers:API_HEADERS});
+    const data=await response.json();
+    if(!response.ok||!Array.isArray(data.sets))throw new Error("catalog unavailable");
+    list.replaceChildren();
+    for(const row of data.sets){
+      const label=row.id.replaceAll("-"," ");
+      const availability={"sources-present":"source files found; checked when previewing",
+        "missing-files":"setup needed: source files missing",unavailable:"setup needed: source unavailable"};
+      append(list,"li",label+" · "+(availability[row.availability]||"availability unknown"));
+    }
+    message.textContent=data.sets.length?"Only the listed sets can match.":"No sound sets are configured.";
+  }catch(_){message.textContent="No readable local catalog. Check the setup guide.";}
+}
+void showCatalog();
+function clearBeat(){for(const dot of beatDots)dot.classList.remove("active");}
+function halt(){
+  if(play){
+    const job=play;play=null;
+    window.cancelAnimationFrame(job.frame);
+    for(const source of job.nodes){try{source.stop();}catch(_){}source.disconnect();}
+    if(job.bus)job.bus.disconnect();
+    for(const {reverb,gain} of job.rooms.values()){reverb.disconnect();gain.disconnect();}
+  }
+  clearBeat();controls();
+}
+function discard(){
+  halt();preview=null;
+  $("result").hidden=true;$("playback").hidden=true;$("sources").hidden=true;$("sources").open=false;
+  $("recovery").hidden=true;$("source-help").hidden=true;$("simplify").hidden=true;
+  $("simplify").removeAttribute("data-suggestion");
+  $("intent-options").replaceChildren();$("intent-options").hidden=true;
+  $("keep").hidden=true;$("keep-note").hidden=true;
+  $("tags").replaceChildren();$("details").replaceChildren();
+  $("take-list").replaceChildren();$("source-list").replaceChildren();controls();
+}
+function audioReady(){
+  // Invoke resume directly from a tap, before any network await (including on mobile).
+  try{
+    const AudioConstructor=window.AudioContext||window.webkitAudioContext;
+    if(!AudioConstructor)return Promise.resolve(false);
+    audio||=new AudioConstructor();
+    return (audio.state==="running"?Promise.resolve():audio.resume())
+      .then(()=>audio.state==="running",()=>false);
+  }catch(_){return Promise.resolve(false);}
+}
+async function readBuffers(item){
+  if(item.buffers)return item.buffers;
+  const buffers=await Promise.all(item.urls.map(async url=>{
+    const response=await fetch(url,{mode:"same-origin",cache:"no-store"});
+    if(!response.ok)throw new Error("Preview missing");
+    return audio.decodeAudioData(await response.arrayBuffer());
+  }));
+  item.buffers=buffers;
+  return buffers;
+}
+function keepSpace(item){
+  if(preview!==item)return;
+  for(const choice of spaceChoices){
+    choice.checked=choice.value===item.space;
+    choice.disabled=choice.value!=="dry"&&!roomBuffers.has(choice.value);
+  }
+  const missing=wetSpaces.filter(key=>item.roomFailures.has(key));
+  $("space-caption").textContent=SPACES[item.space]+(missing.length?" Some spaces couldn’t load. Replay to retry.":"");
+  if(!item.bundle)return;
+  $("keep").hidden=false;$("keep-note").hidden=false;
+}
+function wireRoom(job,key,buffer){
+  if(!job.bus||job.rooms.has(key))return;
+  const reverb=audio.createConvolver(), gain=audio.createGain();
+  reverb.normalize=false;reverb.buffer=buffer;
+  gain.gain.value=job.item.space===key?1:0;
+  job.bus.connect(reverb);reverb.connect(gain);gain.connect(audio.destination);
+  job.rooms.set(key,{reverb,gain});
+}
+function selectSpace(item,key){
+  if(key!=="dry"&&!roomBuffers.has(key))return;
+  item.space=key;keepSpace(item);
+  if(play?.item!==item||!play.bus)return;
+  const now=audio.currentTime;
+  play.fadeEnd=now+ROOM_FADE;
+  for(const [room,{gain}] of play.rooms){
+    const param=gain.gain;
+    if(typeof param.cancelAndHoldAtTime==="function")param.cancelAndHoldAtTime(now);
+    else{
+      const current=param.value;
+      param.cancelScheduledValues(now);param.setValueAtTime(current,now);
+    }
+    param.linearRampToValueAtTime(key===room?1:0,play.fadeEnd);
+  }
+}
+function loadRoom(key){
+  if(roomBuffers.has(key))return Promise.resolve(roomBuffers.get(key));
+  if(!roomLoads.has(key)){
+    roomLoads.set(key,(async()=>{
+      try{
+        const response=await fetch("/space/"+key+".wav",{mode:"same-origin",cache:"no-store"});
+        if(!response.ok)throw new Error("Space missing");
+        const buffer=await audio.decodeAudioData(await response.arrayBuffer());
+        roomBuffers.set(key,buffer);
+        return buffer;
+      }finally{roomLoads.delete(key);}
+    })());
+  }
+  return roomLoads.get(key);
+}
+function preloadRooms(item){
+  for(const key of wetSpaces){
+    void loadRoom(key).then(buffer=>{
+      item.roomFailures.delete(key);
+      if(play?.item===item)wireRoom(play,key,buffer);
+      keepSpace(item);
+    },()=>{
+      item.roomFailures.add(key);
+      keepSpace(item);
+    });
+  }
+}
+async function listen(ready){
+  if(!preview||play)return;
+  const item=preview, job={item,nodes:[],rooms:new Map(),bus:null,fadeEnd:0,frame:0};play=job;
+  controls();status("preview-status","Loading the preview…");
+  try{
+    if(!await ready){
+      if(play===job){halt();status("preview-status","Playback didn’t start. Tap Play preview to hear the sound.",true);}
+      return;
+    }
+    // A room loading slowly (or not at all) must not delay the dry audition.
+    if(play!==job)return;
+    preloadRooms(item);
+    const buffers=await readBuffers(item);
+    if(play!==job||preview!==item)return;
+    job.bus=audio.createGain();
+    job.bus.gain.value=1;
+    job.bus.connect(audio.destination);
+    for(const [key,buffer] of roomBuffers)wireRoom(job,key,buffer);
+    const start=audio.currentTime+.075;
+    let end=start;
+    for(const [index,take] of item.sequence.entries()){
+      const source=audio.createBufferSource();
+      source.buffer=buffers[take];source.connect(job.bus);job.nodes.push(source);
+      const time=start+index*item.interval;
+      source.start(time);end=Math.max(end,time+source.buffer.duration);
+    }
+    item.heard=true;
+    status("preview-status", item.single?"Playing the cue…":"Playing eight steps…");
+    function tick(){
+      if(play!==job)return;
+      const t=audio.currentTime;
+      const tail=roomBuffers.get(item.space)?.duration||0;
+      if(t>=Math.max(end+tail,job.fadeEnd)){halt();status("preview-status","Replay, change the space, or keep this set.");return;}
+      const current=t>=end?-1:Math.min(item.sequence.length-1,Math.floor((t-start)/item.interval));
+      for(const [i,dot] of beatDots.entries())dot.classList.toggle("active",i===current);
+      job.frame=window.requestAnimationFrame(tick);
+    }
+    tick();
+  }catch(_){
+    if(play===job){halt();status("preview-status","Couldn’t play these takes. Try Preview sound again.",true);}
+  }
+}
+function display(data){
+  const {status:state,intent={},selected}=data, rendered=state==="rendered";
+  $("result").hidden=false;
+  $("result-label").textContent=rendered?(data.match_kind==="recorded-recipe"?"Recipe built from recordings":"Matched recording"):"No audio rendered";
+  $("result-title").textContent=rendered?selected.id.replaceAll("-"," ").replace(/^./,c=>c.toUpperCase()):state==="unavailable"?"Recording not installed":state==="unsupported"?"Not searchable here":"No exact set";
+  $("reason").textContent=data.reason||"No result was returned.";
+  for(const part of [intent.action,intent.material,intent.gait||selected?.gait,intent.weight||selected?.weight])if(part)append($("tags"),"span",part);
+  const notes=[...(data.assumptions||[]),...(intent.reasons||[])];
+  if(selected?.reason)notes.push(selected.reason);
+  for(const line of notes)append($("details"),"li",line);
+  $("details").hidden=notes.length===0;
+  if(!rendered){
+    for(const option of intent.request_options||[]){
+      const button=append($("intent-options"),"button",option);button.type="button";
+      button.addEventListener("click",()=>{if(!busy){$("description").value=option;void submit();}});
+      $("intent-options").hidden=false;
+    }
+    const suggestion=intent.suggested_request;
+    if(typeof suggestion?.description==="string"){
+      $("simplify").textContent="Try a simpler request: "+suggestion.description;
+      $("simplify").dataset.suggestion=suggestion.description;
+      $("simplify").hidden=false;$("recovery").hidden=false;
+    }
+    if(state==="unavailable"){
+      $("source-help").hidden=false;$("recovery").hidden=false;
+    }
+    return false;
+  }
+
+  const takes=data.manifest?.takes||[], urls=takes.map(take=>take.preview_url);
+  const single=selected.action!=="step";
+  if(takes.length!==(single?1:3)||!urls.every(url=>typeof url==="string"&&WAV_URL.test(url)))return false;
+  const running=selected.gait==="run";
+  const bundle=typeof data.bundle_url==="string"&&BUNDLE_URL.test(data.bundle_url)?data.bundle_url:null;
+  preview={urls,bundle,single,sequence:single?[0]:TREAD,fingerprint:data.preview_fingerprint,space:"dry",roomFailures:new Set(),interval:running ? .285 : .35,buffers:null,heard:false};
+  $("playback").hidden=false;
+  $("beats").hidden=single;
+  $("cadence").textContent=single?"One shot · plays once":(running?"Running":"Walking")+" cadence · 8 steps · 3 recorded takes";
+  keepSpace(preview);
+  $("sources").hidden=false;
+  for(const [i,take] of takes.entries())append($("take-list"),"li","Take "+String(i+1).padStart(2,"0")+" · "+take.id);
+  for(const source of Object.values(data.manifest?.sources||{})){
+    const li=append($("source-list"),"li",source.author+" · "+source.title+" · "+source.license);
+    try{const u=new URL(source.url);if(u.protocol==="https:"){const a=append(li,"a"," Original source");a.href=u.href;a.target="_blank";a.rel="noopener noreferrer";}}catch(_){}
+  }
+  return true;
+}
+async function submit(){
+  if(busy)return;
+  const description=$("description").value.trim();
+  if(!description){status("main-status","Describe a sound to preview.",true);return;}
+  const ready=audioReady();
+  discard();busy=true;controls();status("main-status","Finding a matching recording and preparing the preview…");
+  try{
+    const response=await fetch("/api/request",{method:"POST",mode:"same-origin",headers:API_HEADERS,body:JSON.stringify({description,render:true})});
+    const data=await response.json();
+    if(!response.ok){status("main-status",data.error||"The studio couldn’t complete this request.",true);return;}
+    if(display(data)){
+      preview.description=description;
+      status("main-status",$("keep").hidden?"Preview ready; this set isn’t available to keep.":"Nothing is saved unless you keep it.");
+      void listen(ready);
+    }else status("main-status",data.status==="rendered"?"This set’s preview is unavailable.":data.status==="unavailable"?"Install the source WAV, then preview again.":"No substitute was selected.",true);
+  }catch(_){status("main-status","Couldn’t reach the local studio. Check that it’s still running.",true);}
+  finally{busy=false;controls();}
+}
+$("keep").addEventListener("click",async()=>{
+  const item=preview;
+  if(!item?.bundle)return;
+  const button=$("keep"), room=item.space;
+  const bundleUrl=()=>room==="dry"?item.bundle:item.bundle.slice(0,-4)+"/"+room+".zip";
+  button.disabled=true;
+  status("main-status","Preparing your "+room.replaceAll("-"," ")+" ZIP…");
+  try{
+    let response=await fetch(bundleUrl(),{mode:"same-origin",cache:"no-store"});
+    if(response.status===404){
+      const retry=await fetch("/api/request",{method:"POST",mode:"same-origin",headers:API_HEADERS,
+        body:JSON.stringify({description:item.description,render:true})});
+      const data=await retry.json();
+      if(preview!==item)return;
+      if(!retry.ok||data.status!=="rendered"||!item.fingerprint||
+          data.preview_fingerprint!==item.fingerprint||!BUNDLE_URL.test(data.bundle_url||"")){
+        status("main-status","Couldn’t refresh the same recording. Preview again before keeping.",true);
+        return;
+      }
+      item.bundle=data.bundle_url;
+      response=await fetch(bundleUrl(),{mode:"same-origin",cache:"no-store"});
+    }
+    if(!response.ok)throw new Error("Keep failed");
+    const blob=await response.blob();
+    if(preview!==item)return;
+    const url=URL.createObjectURL(blob), link=document.createElement("a");
+    const name=/filename="([a-z0-9_-]+\.zip)"/.exec(response.headers.get("Content-Disposition")||"");
+    link.href=url;
+    link.download=name?.[1]||"studio-sound.zip";
+    document.body.append(link);link.click();link.remove();
+    window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+    status("main-status","ZIP ready: dry WAVs, recipe, credits"+(room==="dry"?".":", and room settings."));
+  }catch(_){
+    if(preview===item)status("main-status","Couldn’t save the ZIP. Try Keep again.",true);
+  }finally{button.disabled=false;}
+});
+$("simplify").addEventListener("click",()=>{
+  const suggestion=$("simplify").dataset.suggestion;
+  if(!busy&&suggestion){$("description").value=suggestion;void submit();}
+});
+$("request-form").addEventListener("submit",event=>{event.preventDefault();void submit();});
+$("listen").addEventListener("click",()=>{
+  if(play){halt();status("preview-status","Preview stopped.");}
+  else void listen(audioReady());
+});
+for(const choice of spaceChoices)choice.addEventListener("change",()=>{
+  if(preview&&choice.checked)selectSpace(preview,choice.value);
+});
+$("description").addEventListener("input",()=>{discard();status("main-status","Preview the updated request.");});
+for(const b of examples)b.addEventListener("click",()=>{if(!busy){$("description").value=b.dataset.description;void submit();}});
+</script></body></html>
