@@ -31,6 +31,21 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--root", default=None)
     v.add_argument("--json", action="store_true")
 
+    f = sub.add_parser("foley", help="render an offline licensed recorded Foley recipe")
+    f.add_argument("--source-folder", required=True)
+    f.add_argument("--folder", required=True)
+    f.add_argument("--root", default=None)
+    f.add_argument("--json", action="store_true")
+
+    c = sub.add_parser("foley-search", help="search a local recorded Foley catalog")
+    c.add_argument("--folder", required=True)
+    c.add_argument("--root", default=None)
+    c.add_argument("--action")
+    c.add_argument("--material")
+    c.add_argument("--query", default="")
+    c.add_argument("--limit", type=int, default=8)
+    c.add_argument("--json", action="store_true")
+
     sub.add_parser("presets", help="list preset names")
     return p
 
@@ -52,6 +67,23 @@ def main(argv: list[str] | None = None) -> int:
                           f"{cue['sample_count']:6} samples  {cue['sha256'][:12]}  "
                           f"{'pass' if cue['passed'] else 'FAIL'}")
             return 0 if manifest["passed"] else 1
+        if args.command == "foley":
+            from .foley import render_foley
+            result = render_foley(args.source_folder, args.folder, root=args.root)
+            print(json.dumps(result, indent=2, sort_keys=True) if args.json
+                  else f"Rendered {len(result['takes'])} recorded takes to {args.folder}")
+            return 0
+        if args.command == "foley-search":
+            from .foley_catalog import find_recordings
+            result = find_recordings(args.folder, root=args.root, action=args.action,
+                                     material=args.material, query=args.query, limit=args.limit)
+            if args.json:
+                print(json.dumps(result, indent=2, sort_keys=True))
+            else:
+                print(f"{result['matched']} matches; {result['excluded_metadata']} excluded")
+                for entry in result["matches"]:
+                    print(f"{entry['id']}: {entry['recording']['title']} / {entry['recording']['author']}")
+            return 0
         if args.command == "verify":
             if args.folder:
                 result = verify_pack(args.folder, root=args.root, presets=args.preset)

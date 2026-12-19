@@ -7,10 +7,16 @@ named presets and an explicit seed; `sfx_verify` checks files against a fixed ga
 and returns a machine-readable verdict. The command line calls the same functions,
 so the two interfaces cannot drift.
 
-## What this is not
+## Agent SFX Studio: experimental recorded Foley
+
+The main tools below still synthesize by default. The optional, agent-agnostic
+`foley` CLI handles local recorded takes without changing the Hermes plugin or
+installing anything into a game. See [the pilot quickstart](FOLEY_PILOT.md).
+
+## What the synthesis tools are not
 
 - Not a model and not a song generator. There is no ML, no GPU and no network. Synthesis uses NumPy and SciPy for array math, noise filtering and inter-sample peak estimation.
-- Not a sampler. Every sample is synthesized; no audio assets ship with it.
+- The synthesis commands are sample-free; no audio assets ship with either mode.
 - Not a loudness meter. Integrated LUFS is deliberately absent: BS.1770 gates in
   400 ms blocks, and most one-shots are shorter than one block, so the measurement
   is undefined for them.
