@@ -218,11 +218,20 @@ def prepare_foley(source_folder, *, root=None, curated_event=None, raw_recipe=No
     return raw_recipe, manifest, {entry["file"]: data for data, entry in rendered}
 
 
-def write_foley(prepared, folder, *, root=None):
+def write_foley(prepared, folder, *, root=None, room_files=None):
     """Write a verified in-memory pack without replacing existing output."""
     _, manifest, audio = prepared
     root = workspace_root(root)
     payload = (json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False) + "\n").encode()
+    room_files = room_files or {}
+    baked = {}
+    for filename, data in room_files.items():
+        if filename in ("space.json", "space-ir.wav"):
+            _require(filename not in audio, "room filename conflicts with a dry take")
+        else:
+            _require(filename.startswith("baked/") and filename[6:] in audio,
+                     "unexpected room output file")
+            baked[filename[6:]] = data
     with open_pack(root, folder, create=True) as (out, fd), pack_write_lock(fd):
         # An unfinished pack or unrelated files are not a fresh output folder.
         _require(set(os.listdir(fd)) <= {".sfx-pack.lock"}, "refusing to overwrite a nonempty folder")
@@ -231,6 +240,21 @@ def write_foley(prepared, folder, *, root=None):
         for entry in manifest["takes"]:
             _require(_sha(_read(fd, entry["file"], MAX_WAV)) == entry["sha256"],
                      f"written bytes did not verify: {entry['file']}")
+        for filename in ("space.json", "space-ir.wav"):
+            if filename in room_files:
+                atomic_write(out / filename, lambda f, b=room_files[filename]: f.write(b),
+                             directory_fd=fd)
+        if baked:
+            os.mkdir("baked", mode=0o700, dir_fd=fd)
+            baked_fd = os.open("baked", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            try:
+                for filename, data in baked.items():
+                    atomic_write(out / "baked" / filename, lambda f, b=data: f.write(b),
+                                 directory_fd=baked_fd)
+                    _require(_read(baked_fd, filename, MAX_WAV) == data,
+                             f"written baked bytes did not verify: {filename}")
+            finally:
+                os.close(baked_fd)
         # This is the completion marker. Never publish a passing pack before readback.
         atomic_write(out / "manifest.json", lambda f: f.write(payload), directory_fd=fd)
     return manifest

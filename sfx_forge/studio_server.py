@@ -14,13 +14,15 @@ from .core import RequestRejected
 from .paths import PathRejected, validate_name, workspace_root
 from .request_workflow import handle_request
 from .studio_bundle import bundle_bytes
+from .studio_space import room_impulse
 
 _LOOPBACK = "127.0.0.1"
 _MAX_BODY = 4096
 _MAX_PREVIEW_PACKS = 4
 _MAX_PREVIEW_BYTES = 180 * 1024  # Over 2 seconds of 44.1 kHz mono int16 WAV.
 _AUDIO_PATH = re.compile(r"/audio/([0-9a-f]{32})/([a-z0-9][a-z0-9_-]{0,39})\.wav")
-_BUNDLE_PATH = re.compile(r"/bundle/([0-9a-f]{32})\.zip")
+_BUNDLE_PATH = re.compile(r"/bundle/([0-9a-f]{32})(?:/(stone-corridor|vaulted-chamber))?\.zip")
+_SPACE_PATH = re.compile(r"/space/(stone-corridor|vaulted-chamber)\.wav")
 _BYTE_RANGE = re.compile(r"bytes=([0-9]{0,10})-([0-9]{0,10})")
 _HEX_SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -77,11 +79,11 @@ class _StudioServer(HTTPServer):
                     or hashlib.sha256(data).hexdigest() != digest):
                 raise RequestRejected("preview bytes did not verify")
             preview[ident] = data
-        zipped = bundle_bytes(prepared)
-        for take in takes:
+        result["manifest"] = {**result["manifest"], "takes": [dict(take) for take in takes]}
+        for take in result["manifest"]["takes"]:
             take["preview_url"] = f"/audio/{opaque}/{take['id']}.wav"
         result["bundle_url"] = f"/bundle/{opaque}.zip"
-        self.previews[opaque] = (preview, zipped, validate_name(result["selected"]["id"]))
+        self.previews[opaque] = (preview, prepared, validate_name(result["selected"]["id"]))
         while len(self.previews) > _MAX_PREVIEW_PACKS:
             self.previews.popitem(last=False)
 
@@ -144,13 +146,25 @@ class _StudioHandler(BaseHTTPRequestHandler):
         if self.path == "/":
             self._send(200, self.server.html, "text/html; charset=utf-8")
             return
+        response = _SPACE_PATH.fullmatch(self.path)
+        if response:
+            self._send(200, room_impulse(response[1]), "audio/wav")
+            return
         bundle = _BUNDLE_PATH.fullmatch(self.path)
         if bundle:
             pack = self.server.previews.get(bundle[1])
             if pack is None:
                 self._error(404, "Preview expired. Run the request again.")
                 return
-            _, zipped, event = pack
+            _, prepared, event = pack
+            room = bundle[2]
+            try:
+                zipped = bundle_bytes(prepared, space=room or "dry")
+            except RequestRejected:
+                self._error(422, "The saved sound could not be packed with that space.")
+                return
+            if room:
+                event = f"{event}-{room}"
             self._send(200, zipped, "application/zip",
                        [("Content-Disposition", f'attachment; filename="{event}.zip"')])
             return

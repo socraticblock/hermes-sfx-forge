@@ -207,3 +207,74 @@ def test_cli_keep_rebuild_no_overwrite_or_substitution(desk, capsys):
     assert main(["studio-rebuild", str(path), "--source-folder", "source", "--folder",
                  "wrong", "--root", str(desk.root)]) == 2
     assert not (desk.root / "wrong").exists()
+
+
+def test_space_preview_and_keep_are_separate_from_dry(desk):
+    _recordings(desk.root)
+    result = json.loads(_post(desk, render=True)[2])
+    link = result["bundle_url"]
+    dry = _http(desk, "GET", link)[2]
+    for space in ("stone-corridor", "vaulted-chamber"):
+        code, _, impulse = _http(desk, "GET", f"/space/{space}.wav")
+        assert code == 200 and impulse.startswith(b"RIFF")
+        code, headers, wet = _http(desk, "GET", link[:-4] + f"/{space}.zip")
+        assert code == 200 and space in headers["Content-Disposition"]
+        with ZipFile(BytesIO(wet)) as treatment, ZipFile(BytesIO(dry)) as original:
+            assert set(treatment.namelist()) - set(original.namelist()) == {"space.json", "space-ir.wav"}
+            assert all(treatment.read(name) == original.read(name) for name in original.namelist())
+            assert treatment.read("space-ir.wav") == impulse
+            metadata = json.loads(treatment.read("space.json"))
+            assert metadata["id"] == space and metadata["mode"] == "separate"
+            assert metadata["wet_gain"] == 1
+            assert metadata["ir_sha256"] == hashlib.sha256(impulse).hexdigest()
+    assert _http(desk, "GET", "/space/other.wav")[0] == 404
+    assert _http(desk, "GET", link[:-4] + "/other.zip")[0] == 404
+    assert not list(desk.root.glob("studio-*"))
+
+
+def test_spaces_are_agent_discoverable_and_baked_bundle_rebuilds(desk, capsys):
+    from sfx_forge.cli import main
+    _recordings(desk.root)
+    head = str(desk.root)
+    assert main(["studio-spaces", "--json"]) == 0
+    options = json.loads(capsys.readouterr().out)
+    assert [x["id"] for x in options["spaces"]] == ["dry", "stone-corridor", "vaulted-chamber"]
+    path = desk.root / "baked.zip"
+    command = ["studio", "footsteps on gravel", "--library", "library", "--root", head]
+    assert main(command + ["--space", "vaulted-chamber", "--bake-space", "--bundle", str(path), "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["space"] == {"id": "vaulted-chamber", "mode": "baked"}
+    with ZipFile(path) as z:
+        room = json.loads(z.read("space.json"))
+        _, ir = wavfile.read(BytesIO(z.read("space-ir.wav")))
+        assert len(ir) > 60000 and not np.any(ir[:1000])
+        for take in result["manifest"]["takes"]:
+            name = take["file"]
+            raw, wet = z.read(name), z.read("baked/" + name)
+            assert hashlib.sha256(raw).hexdigest() == take["sha256"]
+            assert hashlib.sha256(wet).hexdigest() == room["baked_takes"]["baked/" + name]
+            _, x = wavfile.read(BytesIO(raw))
+            _, y = wavfile.read(BytesIO(wet))
+            assert len(y) > len(x)
+            assert int(np.max(np.abs(y))) < 26216
+            assert np.max(np.abs(x[:1000].astype(int) - y[:1000].astype(int))) <= 1
+    assert main(["studio-rebuild", str(path), "--source-folder", "source",
+                 "--folder", "rebuilt-room", "--root", head]) == 0
+    with ZipFile(path) as z:
+        for name in z.namelist():
+            if name not in ("recipe.json", "CREDITS.txt"):
+                assert (desk.root / "rebuilt-room" / name).read_bytes() == z.read(name)
+    assert main(command + ["--bake-space"]) == 2
+    assert main(command + ["--space", "stone-corridor"]) == 2
+
+
+def test_baked_room_handles_a_source_shorter_than_its_first_reflection():
+    from sfx_forge.studio_space import baked_takes, room_impulse, RATE
+    length = round(.020 * RATE)
+    raw = BytesIO()
+    wavfile.write(raw, RATE, np.full(length, 2000, dtype=np.int16))
+    baked, gain = baked_takes({"short.wav": raw.getvalue()}, room_impulse("vaulted-chamber"))
+    _, y = wavfile.read(BytesIO(baked["short.wav"]))
+    assert gain == 1 and np.all(y[:length] == 2000)
+    assert not np.any(y[length:round(.026 * RATE)])
+    assert np.any(y[round(.026 * RATE):])

@@ -40,3 +40,28 @@ the same filename and hash. The saved recipe replaces the need for the original
 source recipe file. The rebuild checks the manifest and WAV hashes (including
 renderer and library versions) before writing to a new output folder. It will not
 silently substitute recordings or replace an existing pack.
+
+### Give the same sound a space
+
+In the request desk, change **Space** while the same steps are playing. Dry is
+the original recording. Stone Corridor adds close reflections; Vaulted Chamber
+adds a longer tail. Keep stores the selected room as a separate `space.json` and
+wet-only `space-ir.wav`. The three dry WAVs do not change. Use the game's own
+room system or the supplied impulse response, not both on the same sound.
+
+For agents, discover the stable IDs and pass the one you want. No prompt model,
+API, or manual browser clicks:
+
+```sh
+sfx-forge studio-spaces --json
+sfx-forge studio "footsteps on gravel" --library request-library --root examples/gravel \
+  --space stone-corridor --bundle gravel-corridor.zip --json
+sfx-forge studio "footsteps on gravel" --library request-library --root examples/gravel \
+  --space vaulted-chamber --bake-space --bundle gravel-vault.zip --json
+```
+
+Only ask for `--bake-space` to get drop-in processed WAVs under `baked/`. Those
+are additional files, not replacements. `studio-rebuild` checks the stored room,
+original WAVs and any baked WAVs against a deterministic render before writing
+the restored pack with its room files and bakes. Room treatments are procedural mono effects, not measured
+models of particular rooms.

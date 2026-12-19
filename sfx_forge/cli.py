@@ -58,7 +58,14 @@ def build_parser() -> argparse.ArgumentParser:
     output = request.add_mutually_exclusive_group()
     output.add_argument("--folder", help="render an unpacked set in the workspace")
     output.add_argument("--bundle", type=Path, help="keep WAVs, credits and recipe together in a new ZIP")
+    request.add_argument("--space", choices=("dry", "stone-corridor", "vaulted-chamber"), default="dry",
+                         help="keep a space setting and wet-only room response with --bundle")
+    request.add_argument("--bake-space", action="store_true",
+                         help="also export processed WAVs in the bundle without replacing the dry takes")
     request.add_argument("--json", action="store_true")
+
+    spaces = sub.add_parser("studio-spaces", help="list stable IDs for offline room effects")
+    spaces.add_argument("--json", action="store_true")
 
     rebuild = sub.add_parser("studio-rebuild", help="rebuild a kept ZIP with its local source WAVs")
     rebuild.add_argument("bundle", type=Path)
@@ -121,17 +128,28 @@ def main(argv: list[str] | None = None) -> int:
                 for entry in result["matches"]:
                     print(f"{entry['id']}: {entry['recording']['title']} / {entry['recording']['author']}")
             return 0
+        if args.command == "studio-spaces":
+            from .studio_space import list_spaces
+            options = list_spaces()
+            print(json.dumps({"format": "sfx-studio-space-list-v1", "spaces": options}, indent=2)
+                  if args.json else "\n".join(f"{x['id']}: {x['description']}" for x in options))
+            return 0
         if args.command == "studio":
+            if args.space != "dry" and args.bundle is None:
+                raise RequestRejected("--space requires --bundle; dry recordings remain unchanged")
+            if args.bake_space and (args.bundle is None or args.space == "dry"):
+                raise RequestRejected("--bake-space requires --bundle and a non-dry space")
             from .request_workflow import handle_request
             result = handle_request(args.description, library=args.library, root=args.root,
                                     folder=args.folder, audition=args.bundle is not None)
             if args.bundle is not None and result["status"] == "rendered":
                 from .studio_bundle import bundle_bytes
-                data = bundle_bytes(result.pop("_prepared"))
+                data = bundle_bytes(result.pop("_prepared"), space=args.space, bake=args.bake_space)
                 # A user-specified path, created exclusively; never replace an export.
                 with args.bundle.open("xb") as target:
                     target.write(data)
                 result["bundle"] = str(args.bundle)
+                result["space"] = {"id": args.space, "mode": "baked" if args.bake_space else "separate" if args.space != "dry" else "dry"}
             if args.json:
                 print(json.dumps(result, indent=2, sort_keys=True))
             else:
