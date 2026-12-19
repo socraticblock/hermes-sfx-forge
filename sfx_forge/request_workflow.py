@@ -8,12 +8,12 @@ import re
 from .core import RequestRejected
 from .foley import _object, _read, _require, _text, _unique_keys, prepare_foley, write_foley
 from .paths import PathRejected, open_pack, validate_name, workspace_root
-from .request_intent import interpret_request
+from .request_intent import ONE_SHOTS, interpret_request
 
 INDEX_FORMAT = "recorded-foley-request-library-v1"
 RESULT_FORMAT = "sfx-studio-request-result-v1"
 MAX_INDEX_BYTES = 128 * 1024
-CURATED_TAKE_COUNT = {"step": 3, "latch": 1}
+CURATED_TAKE_COUNT = {"step": 3, **dict.fromkeys(ONE_SHOTS, 1)}
 
 
 def _load_index(root, library):
@@ -28,17 +28,36 @@ def _load_index(root, library):
              "expected a v1 request library with at most 200 curated sets")
     ids = set()
     for entry in sets:
-        _object(entry, "id action material gait folder default reason", "curated set")
+        required = {"id", "action", "material", "gait", "folder", "default", "reason"}
+        _require(isinstance(entry, dict) and required <= entry.keys() <= required | {"kind", "weight"},
+                 "invalid curated set fields")
         for key in ("id", "action", "material", "folder"):
             validate_name(entry[key])
         _require((entry["action"] == "step" and entry["gait"] in ("walk", "run"))
-                 or (entry["action"] == "latch" and entry["gait"] is None),
-                 "curated sets support walking/running footsteps or one-shot latch releases")
+                 or (entry["action"] in ONE_SHOTS and entry["gait"] is None),
+                 "curated sets support footsteps and named mechanical one-shots")
+        kind = entry.get("kind", "recording")
+        _require(kind == "recording" or (kind == "recorded-recipe" and entry["action"] in ONE_SHOTS),
+                 "only mechanical one-shots may use layered recording recipes")
+        _require("weight" not in entry or (entry["action"] in ("gate-rise", "gate-lower", "gate-slide")
+                                           and entry["weight"] in ("heavy", "light")),
+                 "only a gate set may specify heavy or light")
         _require(type(entry["default"]) is bool, "default must be yes or no")
         _text(entry["reason"], "curator rationale")
         _require(entry["id"] not in ids, "duplicate curated set ID")
         ids.add(entry["id"])
     return sets
+
+
+def prefer_recordings(choices):
+    """An exact recording outranks a layered approximation for the same intent."""
+    return [item for item in choices if item.get("kind", "recording") == "recording"] or choices
+
+
+def prepare_curated(row, root):
+    return prepare_foley(row["folder"], root=root, curated_event=row["id"],
+                         curated_takes=CURATED_TAKE_COUNT[row["action"]],
+                         layered_recipe=row.get("kind") == "recorded-recipe")
 
 
 def handle_request(text, *, library, root=None, folder=None, audition=False, intent=None):
@@ -59,36 +78,42 @@ def handle_request(text, *, library, root=None, folder=None, audition=False, int
         item for item in _load_index(workspace, library)
         if item["action"] == intent["action"] and item["material"] == intent["material"]
         and (intent["gait"] is None or item["gait"] == intent["gait"])
+        and ("weight" not in intent or item.get("weight") == intent["weight"])
     ]
+    choices = prefer_recordings(choices)
     defaults = [item for item in choices if item["default"]]
     if not choices:
-        result.update(status="no-match", reason="No curated recorded set matches the requested action, material and pace. Nothing was substituted.")
+        result.update(status="no-match", reason="No curated sound matches the requested details. Nothing was substituted.")
         return result
-    if intent["gait"] is not None and len(choices) == 1:
+    if len(choices) == 1 and (intent["gait"] is not None or intent["action"] in ONE_SHOTS):
         selected = choices[0]
     elif len(defaults) == 1:
         selected = defaults[0]
     else:
-        result.update(status="needs-clarification", reason="No unique curatorial default for this request. Specify a pace or configure a single default.",
+        result.update(status="needs-clarification", reason="No unique curated set for this request. Specify the distinguishing detail or configure a single default.",
                       choices=[{"id": item["id"], "gait": item["gait"], "reason": item["reason"]} for item in choices])
         return result
     if intent["gait"] is None and selected["action"] == "step":
         result["assumptions"].append(f"No pace was specified; selected the curated {selected['gait']} set.")
-    result.update(status="planned", selected=selected,
-                  reason=("Exact action and material match; using one credited recording for three separate contacts."
-                          if selected["action"] == "step" else
-                          "Exact action and material match; using one credited one-shot release."))
-    result["availability"] = "not-checked"
+    if intent.get("material_defaulted"):
+        result["assumptions"].append("No material was supplied for the lever or latch; looking for a metal mechanism.")
+    kind = selected.get("kind", "recording")
+    result.update(status="planned", selected=selected, match_kind=kind, availability="not-checked",
+                  reason=("A curated recipe for this action, assembled from recordings; not a recording of the complete action."
+                          if kind == "recorded-recipe" else "Exact catalog match for the requested details."))
     if not audition and folder is None:
-        result["reason"] = "Exact catalog match; local audio has not been checked."
+        result["reason"] += " Local audio has not been checked."
         return result
     _require(folder != selected["folder"], "output folder must not be the source recipe")
     try:
-        prepared = prepare_foley(selected["folder"], root=workspace, curated_event=selected["id"],
-                                 curated_takes=CURATED_TAKE_COUNT[selected["action"]])
+        prepared = prepare_curated(selected, workspace)
     except PathRejected as exc:
         cause = exc.__cause__
         filename = getattr(cause, "filename", None)
+        if isinstance(cause, FileNotFoundError) and filename == selected["folder"]:
+            result.update(status="unavailable", availability="missing-pack",
+                          reason=f"The matching set is listed but its {selected['folder']} pack is not installed. Nothing was substituted.")
+            return result
         if isinstance(cause, FileNotFoundError) and isinstance(filename, str) and re.fullmatch(
             r"[a-z0-9][a-z0-9_-]{0,39}\.wav", filename
         ):

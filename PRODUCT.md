@@ -71,3 +71,23 @@ better.
 one coherent family quickly, hear why alternatives differ in context, tell
 exactly what is recorded or synthesized, and reproduce the selected result?
 If not, improve that path before expanding the library.
+
+## Catalog and search
+
+Start with a small, browsable catalog of repeatable game cues, not a bulk
+download. A starter pack and optional, explicitly installed local packs
+are the product direction, not a description of what's included today.
+The public demo currently starts with one curated gravel family. Private
+game recordings and comparisons never become starter-pack assets by default.
+
+Match the action, material, and any explicit constraints. Keep recorded
+events separate from recipes built from recordings. Prefer a verified
+recording candidate over a recipe for the same intent; if the preferred
+source is not installed, explain the gap rather than silently replacing it.
+Ask about direction only when that would change the cue. For example,
+a stone gate rising, a metal latch releasing and a wooden chest opening
+are three requests, not three results for the same keyword.
+
+The [first-run demo](examples/first-run/README.md) is the entry point for
+developers; it needs no fork, account or AI model. A hosted no-install
+listen remains a release decision, not a prerequisite for testing locally.

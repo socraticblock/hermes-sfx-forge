@@ -45,7 +45,7 @@ a:not(.button){color:var(--accent)}
 <form id="request-form">
 <label for="description">What should the player hear?</label>
 <input id="description" maxlength="320" type="text" autocomplete="off" spellcheck="false" placeholder="Footsteps on gravel" aria-describedby="supported" required>
-<p class="small" id="supported">This local pilot understands footsteps by surface and pace. It won’t substitute another surface or upload your request.</p>
+<p class="small" id="supported">Try footsteps by surface and pace, or a gate rise, lever pull or chest opening. What you can hear depends on your installed catalog.</p>
 <div class="actions"><button id="preview" type="submit">Preview sound</button></div>
 <div class="choices"><button type="button" data-description="footsteps on gravel">Try gravel footsteps</button></div>
 </form>
@@ -70,6 +70,7 @@ a:not(.button){color:var(--accent)}
 </div>
 <p id="reason"></p>
 <div class="choices" id="recovery" hidden><button type="button" id="simplify" hidden></button><a class="button secondary" id="source-help" hidden href="https://github.com/socraticblock/hermes-sfx-forge/blob/feat/agent-sfx-studio-foley-pilot/examples/gravel/README.md" target="_blank" rel="noopener noreferrer">Open setup guide</a></div>
+<div class="choices" id="intent-options" hidden></div>
 <div class="tags" id="tags" aria-label="Matched sound"></div><ul id="details" hidden></ul>
 <details id="sources" hidden><summary>Takes &amp; recording credits</summary><ul id="take-list"></ul><ul id="source-list"></ul></details>
 </section>
@@ -118,6 +119,7 @@ function discard(){
   $("result").hidden=true;$("playback").hidden=true;$("sources").hidden=true;$("sources").open=false;
   $("recovery").hidden=true;$("source-help").hidden=true;$("simplify").hidden=true;
   $("simplify").removeAttribute("data-suggestion");
+  $("intent-options").replaceChildren();$("intent-options").hidden=true;
   $("keep").hidden=true;$("keep-note").hidden=true;
   $("tags").replaceChildren();$("details").replaceChildren();
   $("take-list").replaceChildren();$("source-list").replaceChildren();controls();
@@ -210,7 +212,7 @@ async function listen(ready){
   controls();status("preview-status","Loading the preview…");
   try{
     if(!await ready){
-      if(play===job){halt();status("preview-status","Playback didn’t start. Tap Play preview to hear the steps.",true);}
+      if(play===job){halt();status("preview-status","Playback didn’t start. Tap Play preview to hear the sound.",true);}
       return;
     }
     // A room loading slowly (or not at all) must not delay the dry audition.
@@ -224,20 +226,20 @@ async function listen(ready){
     for(const [key,buffer] of roomBuffers)wireRoom(job,key,buffer);
     const start=audio.currentTime+.075;
     let end=start;
-    for(const [index,take] of TREAD.entries()){
+    for(const [index,take] of item.sequence.entries()){
       const source=audio.createBufferSource();
       source.buffer=buffers[take];source.connect(job.bus);job.nodes.push(source);
       const time=start+index*item.interval;
       source.start(time);end=Math.max(end,time+source.buffer.duration);
     }
     item.heard=true;
-    status("preview-status","Playing eight steps…");
+    status("preview-status", item.single?"Playing the cue…":"Playing eight steps…");
     function tick(){
       if(play!==job)return;
       const t=audio.currentTime;
       const tail=roomBuffers.get(item.space)?.duration||0;
       if(t>=Math.max(end+tail,job.fadeEnd)){halt();status("preview-status","Replay, change the space, or keep this set.");return;}
-      const current=t>=end?-1:Math.min(TREAD.length-1,Math.floor((t-start)/item.interval));
+      const current=t>=end?-1:Math.min(item.sequence.length-1,Math.floor((t-start)/item.interval));
       for(const [i,dot] of beatDots.entries())dot.classList.toggle("active",i===current);
       job.frame=window.requestAnimationFrame(tick);
     }
@@ -249,15 +251,20 @@ async function listen(ready){
 function display(data){
   const {status:state,intent={},selected}=data, rendered=state==="rendered";
   $("result").hidden=false;
-  $("result-label").textContent=rendered?"Matched recording":"No audio rendered";
+  $("result-label").textContent=rendered?(data.match_kind==="recorded-recipe"?"Recipe built from recordings":"Matched recording"):"No audio rendered";
   $("result-title").textContent=rendered?selected.id.replaceAll("-"," ").replace(/^./,c=>c.toUpperCase()):state==="unavailable"?"Recording not installed":"No exact set";
   $("reason").textContent=data.reason||"No result was returned.";
-  for(const part of [intent.action,intent.material,intent.gait||selected?.gait])if(part)append($("tags"),"span",part);
+  for(const part of [intent.action,intent.material,intent.gait||selected?.gait,intent.weight||selected?.weight])if(part)append($("tags"),"span",part);
   const notes=[...(data.assumptions||[]),...(intent.reasons||[])];
   if(selected?.reason)notes.push(selected.reason);
   for(const line of notes)append($("details"),"li",line);
   $("details").hidden=notes.length===0;
   if(!rendered){
+    for(const option of intent.request_options||[]){
+      const button=append($("intent-options"),"button",option);button.type="button";
+      button.addEventListener("click",()=>{if(!busy){$("description").value=option;void submit();}});
+      $("intent-options").hidden=false;
+    }
     const suggestion=intent.suggested_request;
     if(typeof suggestion?.description==="string"){
       $("simplify").textContent="Try a simpler request: "+suggestion.description;
@@ -271,12 +278,14 @@ function display(data){
   }
 
   const takes=data.manifest?.takes||[], urls=takes.map(take=>take.preview_url);
-  if(takes.length!==3||!urls.every(url=>typeof url==="string"&&WAV_URL.test(url)))return false;
+  const single=selected.action!=="step";
+  if(takes.length!==(single?1:3)||!urls.every(url=>typeof url==="string"&&WAV_URL.test(url)))return false;
   const running=selected.gait==="run";
   const bundle=typeof data.bundle_url==="string"&&BUNDLE_URL.test(data.bundle_url)?data.bundle_url:null;
-  preview={urls,bundle,fingerprint:data.preview_fingerprint,space:"dry",roomFailures:new Set(),interval:running ? .285 : .35,buffers:null,heard:false};
+  preview={urls,bundle,single,sequence:single?[0]:TREAD,fingerprint:data.preview_fingerprint,space:"dry",roomFailures:new Set(),interval:running ? .285 : .35,buffers:null,heard:false};
   $("playback").hidden=false;
-  $("cadence").textContent=(running?"Running":"Walking")+" cadence · 8 steps · 3 recorded takes";
+  $("beats").hidden=single;
+  $("cadence").textContent=single?"One shot · plays once":(running?"Running":"Walking")+" cadence · 8 steps · 3 recorded takes";
   keepSpace(preview);
   $("sources").hidden=false;
   for(const [i,take] of takes.entries())append($("take-list"),"li","Take "+String(i+1).padStart(2,"0")+" · "+take.id);

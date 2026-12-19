@@ -9,9 +9,9 @@ from pathlib import Path
 import re
 
 from .core import RequestRejected
-from .foley import _require, _unique_keys, prepare_foley
+from .foley import _require, _unique_keys
 from .paths import PathRejected, validate_name, workspace_root
-from .request_workflow import CURATED_TAKE_COUNT, _load_index
+from .request_workflow import _load_index, prefer_recordings, prepare_curated
 from .studio_space import baked_takes, room_impulse, space_names
 
 TRACE = "sfx-studio-event-trace-v1"
@@ -125,15 +125,15 @@ def _resolve(spec, previous, index, workspace, cache):
     if not choices:
         return "no-match", "No exact recorded set for this action, material and pace.", None
     pinned = next((row for row in choices if previous and row["id"] == previous["set"]), None)
-    defaults = [row for row in choices if row["default"]]
-    preferred = choices[0] if len(choices) == 1 and spec["gait"] is not None else (
+    ranked = prefer_recordings(choices)
+    defaults = [row for row in ranked if row["default"]]
+    preferred = ranked[0] if len(ranked) == 1 and (spec["gait"] is not None or spec["action"] != "step") else (
         defaults[0] if len(defaults) == 1 else None)
     def prepare(row):
         key = (row["id"], spec["space"])
         if key not in cache:
             try:
-                prepared = prepare_foley(row["folder"], root=workspace, curated_event=row["id"],
-                                         curated_takes=CURATED_TAKE_COUNT[row["action"]])
+                prepared = prepare_curated(row, workspace)
                 _, manifest, audio = prepared
                 room = room_impulse(spec["space"]) if spec["space"] != "dry" else None
                 if room:

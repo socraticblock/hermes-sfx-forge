@@ -43,3 +43,33 @@ def test_unstated_gait_and_unidentified_surface_are_not_guessed():
 def test_rejected_extra_requirements_are_explained():
     reasons = " ".join(interpret_request("two footsteps on wet gravel")["reasons"])
     assert "counts" in reasons and "wet" in reasons
+
+
+@pytest.mark.parametrize(("text", "action", "material"), [
+    ("heavy stone gate rising", "gate-rise", "stone"),
+    ("metal gate lowering", "gate-lower", "metal"),
+    ("wooden gate sliding sideways", "gate-slide", "wood"),
+    ("pull the lever", "latch", "metal"),
+    ("opening a wooden chest", "chest-open", "wood"),
+])
+def test_mechanical_intent_is_distinct(text, action, material):
+    result = interpret_request(text)
+    assert result["status"] == "understood"
+    assert (result["action"], result["material"]) == (action, material)
+
+
+def test_ambiguous_gate_has_choices_preserving_weight():
+    result = interpret_request("heavy stone gate opens")
+    assert result["status"] == "needs-clarification"
+    assert [interpret_request(x)["action"] for x in result["request_options"]] == [
+        "gate-rise", "gate-slide", "gate-lower"]
+    assert all(interpret_request(x)["weight"] == "heavy" for x in result["request_options"])
+
+
+@pytest.mark.parametrize("text", [
+    "gate opening", "stone gate rising and lowering", "pull the lever then open the wooden chest",
+    "metal gate rises without a thud", "squeaky heavy stone gate opens", "wooden chest closing",
+    "stone gate sliding sideways into the ceiling",
+])
+def test_mechanical_intent_does_not_drop_conflicting_details(text):
+    assert interpret_request(text)["status"] == "needs-clarification"

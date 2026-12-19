@@ -110,7 +110,7 @@ def _layer(layer, inputs):
     first = _integer(layer["first"], 0, pcm.size - 1, "first")
     end = _integer(layer["end"], first + 1, min(pcm.size, first + 2 * sr), "end")
     _require((end - first) * 1000 >= 20 * sr, "each source range must cover at least 20 ms")
-    offset_ms = _integer(layer["offset_ms"], 0, 250, "offset_ms")
+    offset_ms = _integer(layer["offset_ms"], 0, 1500, "offset_ms")
     gain = layer["gain_db"]
     _require(type(gain) in (int, float) and -36 <= gain <= 6, "gain_db must be within -36..6")
     x = pcm[first:end].astype(np.float64) / float(1 << (8 * pcm.dtype.itemsize - 1))
@@ -164,7 +164,7 @@ def _render(take, inputs):
     return data, entry
 
 
-def prepare_foley(source_folder, *, root=None, curated_event=None, raw_recipe=None, curated_takes=3):
+def prepare_foley(source_folder, *, root=None, curated_event=None, raw_recipe=None, curated_takes=3, layered_recipe=False):
     """Validate and render in memory without creating an output directory."""
     source_folder = validate_name(source_folder)
     root = workspace_root(root)
@@ -187,8 +187,13 @@ def prepare_foley(source_folder, *, root=None, curated_event=None, raw_recipe=No
             _require(recipe["event"] == curated_event, "curated set and recipe event do not match")
             _require(curated_takes in (1, 3) and len(takes) == curated_takes,
                      f"this curated set requires {curated_takes} recorded take(s)")
+            if layered_recipe:
+                _require(curated_takes == 1, "a layered mechanical recipe requires one take")
+                _take(takes[0])
+                _require(isinstance(takes[0]["layers"], list) and len(takes[0]["layers"]) == 2,
+                         "a layered recording recipe requires two recorded layers")
             origins, ranges = set(), {}
-            for take in takes:
+            for take in ([] if layered_recipe else takes):
                 _take(take)
                 layers = take["layers"]
                 _require(isinstance(layers, list) and len(layers) == 1,
@@ -206,7 +211,7 @@ def prepare_foley(source_folder, *, root=None, curated_event=None, raw_recipe=No
                 _require(not any(first < hi and lo < end for lo, hi in intervals),
                          "curated contacts must use separate source ranges")
                 intervals.append((first, end))
-            _require(len(origins) == 1, "curated contacts must come from one credited recording")
+            _require(layered_recipe or len(origins) == 1, "curated contacts must come from one credited recording")
         inputs = {validate_name(k): _source(fd, k, v) for k, v in sources.items()}
         rendered = [_render(take, inputs) for take in takes]
     entries = [entry for _, entry in rendered]

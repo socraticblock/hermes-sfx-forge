@@ -56,6 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     request.add_argument("--action", help="exact catalog action ID, e.g. step")
     request.add_argument("--material", help="exact catalog material ID, e.g. gravel")
     request.add_argument("--gait", choices=("walk", "run"), help="optional exact pace")
+    request.add_argument("--weight", choices=("heavy", "light"), help="optional exact gate weight")
     request.add_argument("--library", required=True)
     request.add_argument("--root", default=None)
     output = request.add_mutually_exclusive_group()
@@ -172,7 +173,8 @@ def main(argv: list[str] | None = None) -> int:
             sets = _load_index(workspace_root(args.root), args.library)
             data = [{"id": row["id"], "action": row["action"], "material": row["material"],
                      "gait": row["gait"], "default": row["default"], "reason": row["reason"],
-                     "availability": "not-checked"} for row in sets]
+                     "availability": "not-checked", "kind": row.get("kind", "recording"),
+                     **({"weight": row["weight"]} if "weight" in row else {})} for row in sets]
             print(json.dumps({"format": "sfx-studio-catalog-v1", "sets": data}, indent=2)
                   if args.json else "\n".join(f"{x['id']}: {x['action']} / {x['material']} / {x['gait']}" for x in data)
                   or "No curated sets.")
@@ -190,11 +192,11 @@ def main(argv: list[str] | None = None) -> int:
                 raise RequestRejected("--bake-space requires --bundle and a non-dry space")
             from .request_workflow import handle_request
             intent = None
-            if any(x is not None for x in (args.action, args.material, args.gait)):
+            if any(x is not None for x in (args.action, args.material, args.gait, args.weight)):
                 if args.description is not None or args.action is None or args.material is None:
-                    raise RequestRejected("use either a description or --action and --material, with optional --gait")
+                    raise RequestRejected("use either a description or --action and --material, with optional --gait or --weight")
                 from .request_intent import structured_intent
-                intent = structured_intent(args.action, args.material, args.gait)
+                intent = structured_intent(args.action, args.material, args.gait, args.weight)
             if args.description is None and intent is None:
                 raise RequestRejected("provide a sound description or --action and --material")
             result = handle_request(args.description, library=args.library, root=args.root,
@@ -213,6 +215,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{result['status']}: {result['reason']}")
                 for assumption in result["assumptions"]:
                     print(assumption)
+                for option in result["intent"].get("request_options", []):
+                    print(f"- {option}")
                 if suggestion := result["intent"].get("suggested_request"):
                     print(f"Try ‘{suggestion['description']}’ only if the omitted details aren't required.")
                 if result["selected"]:

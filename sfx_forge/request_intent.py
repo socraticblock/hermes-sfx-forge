@@ -1,4 +1,4 @@
-"""Interpret a small, explicit vocabulary for recorded footsteps, without inference."""
+"""Interpret a small, explicit vocabulary for offline sound requests."""
 
 from __future__ import annotations
 
@@ -21,6 +21,74 @@ _GLUE = {"a", "an", "the", "some", "on", "across", "over", "of", "at", "pace",
 _NEGATION = {"no", "not", "without", "except", "excluding", "avoid", "never", "neither"}
 _NUMBERS = {"one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
             "ten", "single", "double", "pair", "couple", "few", "several", "dozen"}
+
+
+_GATE = {"gate", "gates", "slab", "slabs", "portcullis"}
+_CHEST = {"chest", "chests"}
+_LATCH = {"lever", "levers", "latch", "latches"}
+_OPEN = {"open", "opens", "opening"}
+_RISE = {"rise", "rises", "rising", "lift", "lifting", "up", "upward", "upwards"}
+_LOWER = {"lower", "lowers", "lowering", "down", "downward", "downwards"}
+_SLIDE = {"sideways", "sideward", "laterally"}
+_LIFT_TERMS = {"slide", "slides", "sliding", "moving"}
+_RELEASE = {"pull", "pulls", "pulling", "release", "releases", "releasing"}
+_MATERIAL_BY_MECHANISM = {"stone": "stone", "wood": "wood", "wooden": "wood",
+                          "metal": "metal", "metallic": "metal", "iron": "iron"}
+_WEIGHTS = {"heavy", "light"}
+_AUX = {"is", "through", "into", "ceiling", "overhead"}
+ONE_SHOTS = ("latch", "chest-open", "gate-rise", "gate-lower", "gate-slide")
+
+
+def _mechanism(words, result):
+    tokens, reasons = set(words), result["reasons"]
+    families = [family for family in (_GATE, _CHEST, _LATCH) if family & tokens]
+    if len(families) != 1 or tokens & (_STEPS | set(_GAITS)):
+        reasons.append("Request one action: a gate moving, a chest opening or a lever pull.")
+        return result
+    family = families[0]
+    materials = {_MATERIAL_BY_MECHANISM[w] for w in tokens & _MATERIAL_BY_MECHANISM.keys()}
+    if len(materials) == 1:
+        result["material"] = next(iter(materials))
+    elif not materials and family == _LATCH:
+        # Do not assume a mixed material when the request specifies one.
+        result["material"] = "metal"
+        result["material_defaulted"] = True
+    else:
+        reasons.append("Specify one material, such as stone, wood or metal.")
+    legal = family | _GLUE | set(_MATERIAL_BY_MECHANISM)
+    if family == _GATE:
+        legal |= _OPEN | _RISE | _LOWER | _SLIDE | _LIFT_TERMS | _WEIGHTS | _AUX
+        weights = tokens & _WEIGHTS
+        if len(weights) == 1:
+            result["weight"] = next(iter(weights))
+        elif weights:
+            reasons.append("Choose heavy or light, not both.")
+        motions = [name for name, terms in (("gate-rise", _RISE), ("gate-lower", _LOWER),
+                                             ("gate-slide", _SLIDE)) if tokens & terms]
+        if len(motions) == 1:
+            result["action"] = motions[0]
+            if tokens & {"ceiling", "overhead"} and motions[0] != "gate-rise":
+                reasons.append("Overhead seating conflicts with the requested direction.")
+        elif motions:
+            reasons.append("Specify one gate direction.")
+        else:
+            reasons.append("Which way does the gate move?")
+            if len(materials) == 1 and len(weights) <= 1 and tokens <= legal:
+                prefix = " ".join([*(weights or []), result["material"], "gate"])
+                result["request_options"] = [f"{prefix} rising", f"{prefix} sliding sideways",
+                                             f"{prefix} lowering"]
+    else:
+        verbs = _OPEN if family == _CHEST else _RELEASE
+        legal |= verbs
+        result["action"] = "chest-open" if family == _CHEST else "latch"
+        if not tokens & verbs:
+            reasons.append("Specify the action: opening a chest or pulling or releasing a latch.")
+    extras = list(dict.fromkeys(w for w in words if w not in legal))
+    if extras:
+        reasons.append("Unrecognized or unsupported words: " + ", ".join(extras) + ".")
+    if not reasons:
+        result["status"] = "understood"
+    return result
 
 
 def interpret_request(text: str) -> dict:
@@ -48,6 +116,9 @@ def interpret_request(text: str) -> dict:
     if set(words) & _NEGATION:
         reasons.append("Exclusions are not supported; state only the sound you want.")
         return result
+
+    if set(words) & (_GATE | _CHEST | _LATCH):
+        return _mechanism(words, result)
 
     gaits = {_GAITS[word] for word in words if word in _GAITS}
     surfaces = {_MATERIALS[word] for word in words if word in _MATERIALS}
@@ -87,14 +158,18 @@ def interpret_request(text: str) -> dict:
 
 
 
-def structured_intent(action, material, gait=None):
+def structured_intent(action, material, gait=None, weight=None):
     """Identify an exact request without natural-language tokenization."""
     result = {"status": "needs-clarification", "action": action, "material": material,
               "gait": gait, "reasons": []}
-    if action not in ("step", "latch"):
-        result["reasons"].append("Use step for footsteps or latch for a one-shot mechanical release.")
-    if action == "latch" and gait is not None:
-        result["reasons"].append("A latch release is a one-shot; do not specify a gait.")
+    if action not in ("step", *ONE_SHOTS):
+        result["reasons"].append("Use a supported action ID: step, " + ", ".join(ONE_SHOTS) + ".")
+    if action in ONE_SHOTS and gait is not None:
+        result["reasons"].append("Mechanical sounds are one-shots; do not specify a gait.")
+    if weight is not None:
+        result["weight"] = weight
+        if action not in ("gate-rise", "gate-lower", "gate-slide") or weight not in ("heavy", "light"):
+            result["reasons"].append("Weight must be heavy or light, and only applies to a gate.")
     if not isinstance(material, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", material):
         result["reasons"].append("Use the exact material ID from studio-catalog.")
     if gait not in (None, "walk", "run"):

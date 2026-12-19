@@ -81,3 +81,29 @@ def test_missing_gait_does_not_implicitly_choose_running(tmp_path):
     r=handle_request("footsteps on gravel",library="library",root=tmp_path,folder="out")
     assert r["status"]=="needs-clarification" and r["selected"] is None
     assert not (tmp_path/"out").exists()
+
+
+def test_gate_recipe_never_replaces_a_different_action_or_exact_take(tmp_path):
+    library, src, index, recipe = fixture(tmp_path)
+    a, b = [r["layers"][0] for r in recipe["takes"][:2]]
+    gate = {"id":"stone-rise","action":"gate-rise","material":"stone","gait":None,
+            "weight":"heavy","kind":"recorded-recipe","folder":"sources","default":True,
+            "reason":"Recorded scrape and separate end contact."}
+    index["sets"].append(gate)
+    recipe.update(event="stone-rise",takes=[{"id":"rise","layers":[a,dict(b,offset_ms=1030)]}])
+    (library/"manifest.json").write_text(json.dumps(index))
+    (src/"manifest.json").write_text(json.dumps(recipe))
+    args=dict(library="library",root=tmp_path)
+    rendered=handle_request("heavy stone gate rising",audition=True,**args)
+    assert rendered["status"]=="rendered" and rendered["match_kind"]=="recorded-recipe"
+    assert len(rendered["manifest"]["takes"][0]["layers"])==2
+    assert handle_request("stone chest opening",**args)["status"]=="no-match"
+    assert handle_request("light stone gate rising",**args)["status"]=="no-match"
+    index["sets"].append(dict(gate,id="actual-lift",kind="recording",default=False,folder="not-installed"))
+    (library/"manifest.json").write_text(json.dumps(index))
+    plan=handle_request("heavy stone gate rising",**args)
+    assert plan["match_kind"]=="recording" and plan["selected"]["id"]=="actual-lift"
+    assert plan["availability"]=="not-checked"
+
+    unavailable=handle_request("heavy stone gate rising",audition=True,**args)
+    assert unavailable["status"]=="unavailable" and unavailable["availability"]=="missing-pack"
