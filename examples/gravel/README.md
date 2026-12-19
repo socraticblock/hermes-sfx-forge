@@ -136,3 +136,26 @@ Use 0 dB only for a bed already at its intended level. The player in
 one shared peak-safety adjustment. It does not infer loudness or approve a
 mix. Match the cues beforehand if you want to compare texture rather than level;
 only share tracks and context audio you have permission to share.
+
+
+### Export what you actually approved
+
+You do not need to repeat the text request or copy files from the review folder:
+
+```sh
+sfx-forge studio-export --approvals /tmp/sfx-kept-review/approvals.json \
+  --root examples/gravel --library request-library --bundle game-audio.zip --json
+```
+
+Unpack the ZIP and use the cue IDs in `cue-map.json` to find each cue's WAV
+files (paths are relative to the unpacked folder). Keep the credits and recipe
+with the assets. Call your engine's sound player at the matching game event;
+the Studio never edits your project. A named room approval maps to the exact
+baked WAVs auditioned, with dry takes and the room settings included. Don't add
+the same room a second time in the game.
+
+The exporter stops before writing if an approved sound cannot be rebuilt exactly.
+It will not pick the new catalog default, export unapproved cues, or replace a ZIP.
+Use `--cue gravel-walk` to select an approved cue. For an approval file made by an
+older Studio build, add `--trace` with the original event JSON to recover the
+recorded intent.

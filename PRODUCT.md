@@ -1,4 +1,4 @@
-# Agent SFX Studio
+# Game audio studio (preview)
 
 **Promise:** get a few purposeful, game-ready sound directions from a plain
 description, compare them under the same playback conditions, and export
@@ -51,6 +51,7 @@ better.
   bundle. Room treatments stay separate unless explicitly baked.
 - Gameplay event review: import a bounded timeline, audition exact matches over a
   local bed, find gaps, and carry forward only explicitly reviewed choices.
+  Approved exports carry exact WAVs, cue IDs, credits and recipes to the game.
   Game capture adapters and broader source libraries are outside this slice.
 - Later synthetic study: one arcane family with charge, release and
   impact; a small number of authored directions. Compare the whole event,

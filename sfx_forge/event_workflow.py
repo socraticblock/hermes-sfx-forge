@@ -85,10 +85,19 @@ def _load_approvals(path):
              "expected a v1 cue approvals file")
     for key, item in doc["cues"].items():
         validate_name(key)
-        _require(_fields(item, ("intent_sha256", "set", "asset_sha256")), "invalid approval")
+        _require(_fields(item, ("intent_sha256", "set", "asset_sha256"), ("intent",)), "invalid approval")
         validate_name(item["set"])
         for field in ("intent_sha256", "asset_sha256"):
             _require(isinstance(item[field], str) and _HASH.fullmatch(item[field]), "invalid approval digest")
+        if "intent" in item:
+            spec = item["intent"]
+            _require(_fields(spec, ("action", "material", "gait", "space", "silent"))
+                     and spec["gait"] in (None, "walk", "run") and spec["space"] in space_names()
+                     and spec["silent"] is False, "invalid saved cue intent")
+            validate_name(spec["action"])
+            validate_name(spec["material"])
+            _require(_digest(spec) == item["intent_sha256"], "saved cue intent does not match its digest")
+
     return doc["cues"]
 
 
@@ -109,7 +118,8 @@ def _resolve(spec, previous, index, workspace, cache):
         key = (row["id"], spec["space"])
         if key not in cache:
             try:
-                _, manifest, audio = prepare_foley(row["folder"], root=workspace, curated_event=row["id"])
+                prepared = prepare_foley(row["folder"], root=workspace, curated_event=row["id"])
+                _, manifest, audio = prepared
                 room = room_impulse(spec["space"]) if spec["space"] != "dry" else None
                 if room:
                     audio, _ = baked_takes(audio, room)
@@ -117,7 +127,7 @@ def _resolve(spec, previous, index, workspace, cache):
                         "recipe_sha256": manifest["recipe_sha256"], "sources": manifest["sources"],
                         "takes": [{"file": name, "sha256": hashlib.sha256(data).hexdigest()}
                                   for name, data in audio.items()]}
-                cache[key] = (desc, tuple(audio.values()))
+                cache[key] = (desc, tuple(audio.values()), prepared)
             except (RequestRejected, PathRejected, OSError):
                 cache[key] = None
         return cache[key]
@@ -194,7 +204,7 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
         status, reason, match = _resolve(spec, saved, index, workspace, cache)
         candidate = None
         if match:
-            desc, audio = match
+            desc, audio, _ = match
             candidate = {"intent_sha256": intent_hash, "set": desc["set"], "asset_sha256": _digest(desc)}
             matches[cue] = audio
         changed = status != "approved"
@@ -205,7 +215,7 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
             _require(candidate is not None, f"cannot approve unmatched cue: {cue}")
             _require(review_tokens.get(cue) == candidate,
                      f"cue changed since the audition: {cue}; review a fresh export")
-            decisions[cue] = candidate
+            decisions[cue] = {**candidate, "intent": spec}
             change = "explicitly-approved"
             status = "approved"
             reason = "Cue bank approved. This does not approve the overall mix."

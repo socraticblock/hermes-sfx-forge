@@ -101,6 +101,15 @@ def build_parser() -> argparse.ArgumentParser:
     events.add_argument("--ambience-credit", help="optional source/credit for the supplied context bed")
     events.add_argument("--json", action="store_true")
 
+    export = sub.add_parser("studio-export", help="package exact approved cues for a game, without installing them")
+    export.add_argument("--approvals", type=Path, required=True, help="saved approvals.json from an audition")
+    export.add_argument("--library", required=True)
+    export.add_argument("--root", default=None)
+    export.add_argument("--trace", type=Path, help="original trace for approvals saved by earlier Studio versions")
+    export.add_argument("--cue", action="append", default=[], help="include a specific approved cue (repeatable)")
+    export.add_argument("--bundle", type=Path, required=True, help="new ZIP containing reviewed WAVs and cue map")
+    export.add_argument("--json", action="store_true")
+
     server = sub.add_parser("studio-serve", help="open the private local request studio on loopback")
     server.add_argument("--library", required=True)
     server.add_argument("--root", default=None)
@@ -234,6 +243,15 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"- {cue['cue']}: {cue['status']} ({cue['event_count']})")
                 if args.out:
                     print(f"Open {args.out / 'review.html'} to listen.")
+            return 0
+        if args.command == "studio-export":
+            from .game_export import export_approved
+            manifest = export_approved(args.approvals, library=args.library, root=args.root,
+                                       trace=args.trace, cues=args.cue, bundle=args.bundle)
+            if args.json:
+                print(json.dumps(manifest, indent=2, sort_keys=True))
+            else:
+                print(f"Exported {len(manifest['cues'])} approved cue(s) to {args.bundle}. No game was changed.")
             return 0
         if args.command == "studio-serve":
             from .studio_server import serve_studio

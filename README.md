@@ -1,26 +1,23 @@
-# hermes-sfx-forge
+# Game audio studio (preview)
 
-Deterministic, sample-free game sound effects with a delivery gate.
+Record or import gameplay events, audition matching sounds in context, and
+export the exact cues you approve. The preview is offline after setup and works
+with any coding agent, or none. It does not change a game on its own.
 
-Two tools, one implementation. `sfx_generate` renders short one-shot WAV cues from
-named presets and an explicit seed; `sfx_verify` checks files against a fixed gate
-and returns a machine-readable verdict. The command line calls the same functions,
-so the two interfaces cannot drift.
+**Start here:** [Install and hear real gravel footsteps](examples/gravel/README.md#first-listen-from-a-fresh-checkout).
 
-## Agent SFX Studio: experimental recorded Foley
+- `studio-serve`: request a sound, listen at gameplay pace, and keep its WAVs and recipe.
+- `studio-events`: audition a play session, find missing sounds, and pin reviewed cues.
+- `studio-export`: package the pinned WAVs, cue map, credits and recipes for a game.
+- `studio` and `studio-spaces`: use the same sound bank and room settings from a shell.
 
-The main tools below still synthesize by default. The optional Studio works
-offline, without Hermes or a model:
+[Recorded Foley setup](FOLEY_PILOT.md) · [Product direction](PRODUCT.md)
 
-- `studio-serve`: type a sound request, listen, and keep the WAVs, recipe and credits.
-- `studio` and `studio-spaces`: export the same sets and optional procedural room
-  treatments from the command line. No exact recording means no substitute.
-- `studio-events`: audition a short timestamped game trace, see gaps, and carry
-  reviewed cues forward without re-reviewing unchanged audio.
+## Existing SFX Forge tools
 
-[Try the gravel walkthrough](examples/gravel/README.md), or see [recorded Foley
-setup](FOLEY_PILOT.md) and [product direction](PRODUCT.md). No command installs
-anything in a game.
+The package and command names remain `hermes-sfx-forge` and `sfx-forge`.
+The two optional Hermes plugin commands still render and check short
+deterministic synthetic WAV cues. They are not required for the Studio.
 
 ## What the synthesis tools are not
 
