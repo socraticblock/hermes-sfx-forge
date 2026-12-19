@@ -8,6 +8,7 @@ with any coding agent, or none. It does not change a game on its own.
 
 - `studio-serve`: request a sound, listen at gameplay pace, and keep its WAVs and recipe.
 - `studio-events`: audition a play session, find missing sounds, and pin reviewed cues.
+- `studio-review`: [prepare a phone comparison and carry the human choice through to an exact export](AGENT_REVIEW.md).
 - `studio-export`: package the pinned WAVs, cue map, credits and recipes for a game.
 - `studio` and `studio-spaces`: use the same sound bank and room settings from a shell.
 

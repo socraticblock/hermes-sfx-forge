@@ -104,6 +104,33 @@ def build_parser() -> argparse.ArgumentParser:
     events.add_argument("--ambience-credit", help="optional source/credit for the supplied context bed")
     events.add_argument("--json", action="store_true")
 
+    review = sub.add_parser("studio-review", help="prepare a phone comparison or record its human choice")
+    modes = review.add_subparsers(dest="review_action", required=True)
+    prepare_review = modes.add_parser("prepare", help="render one contextual cue for a human reviewer")
+    prepare_review.add_argument("trace", type=Path)
+    prepare_review.add_argument("--library", required=True)
+    prepare_review.add_argument("--root", default=None)
+    prepare_review.add_argument("--reference-track", type=Path, required=True,
+                                help="cue-only incumbent WAV aligned to the trace")
+    prepare_review.add_argument("--ambience", type=Path, help="optional cue-free mix/ambience WAV")
+    prepare_review.add_argument("--ambience-gain", type=float, default=0,
+                                help="gain in dB for the provided bed; defaults to an already levelled bed")
+    prepare_review.add_argument("--reference-credit")
+    prepare_review.add_argument("--ambience-credit")
+    prepare_review.add_argument("--review-note")
+    prepare_review.add_argument("--cue", required=True, help="one focal cue ID in the event trace")
+    prepare_review.add_argument("--out", type=Path, required=True, help="new local session directory")
+    prepare_review.add_argument("--json", action="store_true")
+
+    resolve_review = modes.add_parser("resolve", help="apply a reviewer's explicit choice to this exact comparison")
+    resolve_review.add_argument("session_dir", type=Path)
+    resolve_review.add_argument("--expected-session", required=True, help="full token returned by prepare")
+    resolve_review.add_argument("--choice", required=True, choices=("1", "2", "neither", "keep-current"),
+                                help="literal human choice; version numbers map to this session only")
+    resolve_review.add_argument("--bundle", type=Path, help="new offline export ZIP if the candidate was chosen")
+    resolve_review.add_argument("--reason", help="optional reviewer explanation")
+    resolve_review.add_argument("--json", action="store_true")
+
     export = sub.add_parser("studio-export", help="package exact approved cues for a game, without installing them")
     export.add_argument("--approvals", type=Path, required=True, help="saved approvals.json from an audition")
     export.add_argument("--library", required=True)
@@ -249,6 +276,23 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"- {cue['cue']}: {cue['status']} ({cue['event_count']})")
                 if args.out:
                     print(f"Open {args.out / 'review.html'} to listen.")
+            return 0
+        if args.command == "studio-review":
+            from .review_session import prepare_session, resolve_session
+            if args.review_action == "prepare":
+                result = prepare_session(
+                    args.trace, library=args.library, root=args.root, reference=args.reference_track,
+                    out=args.out, cue=args.cue, ambience=args.ambience, ambience_gain_db=args.ambience_gain,
+                    reference_credit=args.reference_credit, ambience_credit=args.ambience_credit,
+                    review_note=args.review_note)
+                if not args.json:
+                    print(f"Share only {args.out / 'phone-review.wav'} with the intended reviewer.")
+                    print("The JSON report and local session details are for the agent, not the blind audition.")
+            else:
+                result = resolve_session(args.session_dir, choice=args.choice,
+                                         expected_session=args.expected_session,
+                                         bundle=args.bundle, reason=args.reason)
+            print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
             return 0
         if args.command == "studio-export":
             from .game_export import export_approved

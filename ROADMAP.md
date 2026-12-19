@@ -43,7 +43,20 @@ trace.
 A dry preference and an approved asset are not approval of the game mix.
 Nothing is installed in a live game as part of this milestone.
 
-## 3. Prepare a preview release for approval
+## 3. Remove the review handoff from the owner's job
+
+The [agent workflow](AGENT_REVIEW.md) lets a coding assistant attach one
+numbered comparison, receive a short reply and prepare the corresponding
+credited export. The person does not move a ZIP or decision file between
+chats. The Studio itself is still local: the agent supplies game timings,
+the reference and context, delivers the clip, and receives the reply.
+
+- [ ] Observe a fresh agent do the whole job for an unfamiliar team. Count
+  capture and setup time, not just the time spent choosing on a phone.
+- [ ] Confirm the reviewer can keep the current cue, say neither, or
+  approve a candidate without any installation or manual file handoff.
+
+## 4. Prepare a preview release for approval
 
 - [ ] Repeat the documented first run and export from a clean checkout or
   installed distribution, whichever the guide promises. Test recoverable
