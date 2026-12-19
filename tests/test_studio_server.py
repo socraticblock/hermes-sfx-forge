@@ -10,6 +10,9 @@ import pytest
 from scipy.io import wavfile
 
 from sfx_forge import studio_server
+from sfx_forge.cli import main
+from sfx_forge.core import RequestRejected
+from sfx_forge.event_workflow import TRACE, run_events
 from sfx_forge.studio_bundle import rebuild_bundle
 
 
@@ -278,3 +281,98 @@ def test_baked_room_handles_a_source_shorter_than_its_first_reflection():
     assert gain == 1 and np.all(y[:length] == 2000)
     assert not np.any(y[length:round(.026 * RATE)])
     assert np.any(y[round(.026 * RATE):])
+
+
+# Engine-neutral event audition and approval integration.
+def _put(path, payload):
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def _trace(base, steps=9):
+    events = [{"at_ms": 100 + i * 350, "cue": "floor-walk", "action": "step",
+               "material": "gravel", "gait": "walk"} for i in range(steps)]
+    events += [{"at_ms": 3800, "cue": "land", "action": "landing", "material": "stone", "priority": "important"},
+               {"at_ms": 3900, "cue": "silent-focus", "action": "focus", "silent": True}]
+    return _put(base / "events.json", {"format": TRACE, "duration_ms": 4200, "events": events})
+
+
+def test_cli_audition_then_approval_and_repeat(tmp_path, capsys):
+    _recordings(tmp_path)
+    trace = _trace(tmp_path)
+    r1, r2, r3 = (tmp_path / x for x in ("initial", "kept", "next"))
+    cmd = ["studio-events", str(trace), "--root", str(tmp_path), "--library", "library", "--json"]
+    assert main(cmd + ["--out", str(r1)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["coverage"] == {
+        "auditionable_events": 9, "important_gap_events": 1, "gap_events": 1,
+        "intentional_silence_events": 1,
+        "take_reuse": [{"cue": "floor-walk", "event_count": 9, "distinct_takes": 3}],
+    }
+    assert [e["take"] for e in report["playback"]["assignments"]] == ["take-0.wav", "take-1.wav", "take-2.wav"] * 3
+    assert json.loads((r1 / "approvals.json").read_text())["cues"] == {}
+    assert "preview.wav" in (r1 / "review.html").read_text()
+    assert main(cmd + ["--out", str(r2), "--approve", "floor-walk", "--reviewed", str(r1 / "report.json")]) == 0
+    capsys.readouterr()
+    assert main(cmd + ["--out", str(r3), "--approvals", str(r2 / "approvals.json")]) == 0
+    stable = json.loads(capsys.readouterr().out)
+    assert {e["cue"] for e in stable["changes"]} == {"land"}
+    assert (r1 / "preview.wav").read_bytes() == (r2 / "preview.wav").read_bytes() == (r3 / "preview.wav").read_bytes()
+    assert (r2 / "approvals.json").read_bytes() == (r3 / "approvals.json").read_bytes()
+
+
+def test_changed_catalog_cannot_silently_update_decision(tmp_path):
+    _recordings(tmp_path)
+    trace = _trace(tmp_path, steps=1)
+    review, kept = tmp_path / "reviewed", tmp_path / "kept"
+    cfg = {"library": "library", "root": tmp_path}
+    run_events(trace, **cfg, output=review)
+    run_events(trace, **cfg, output=kept, approve=["floor-walk"], reviewed=review / "report.json")
+    old = kept / "approvals.json"
+    source = tmp_path / "source/manifest.json"
+    recipe = json.loads(source.read_text())
+    recipe["takes"][0]["layers"][0]["gain_db"] = -1
+    _put(source, recipe)
+    current = run_events(trace, **cfg, approvals=old)
+    floor = next(row for row in current["changes"] if row["cue"] == "floor-walk")
+    assert floor["change"] == "changed" and floor["status"] == "candidate"
+    out = tmp_path / "stale"
+    with pytest.raises(RequestRejected, match="cue changed since"):
+        run_events(trace, **cfg, approvals=old, output=out, approve=["floor-walk"], reviewed=review / "report.json")
+    assert not out.exists()
+    rereview = tmp_path / "needs-review"
+    run_events(trace, **cfg, approvals=old, output=rereview)
+    assert old.read_bytes() == (rereview / "approvals.json").read_bytes()
+
+
+def test_pinned_approved_set_survives_new_default(tmp_path):
+    _recordings(tmp_path)
+    trace = _trace(tmp_path, steps=1)
+    review, kept = tmp_path / "reviewed", tmp_path / "kept"
+    cfg = {"library": "library", "root": tmp_path}
+    run_events(trace, **cfg, output=review)
+    run_events(trace, **cfg, output=kept, approve=["floor-walk"], reviewed=review / "report.json")
+    lib = tmp_path / "library/manifest.json"
+    index = json.loads(lib.read_text())
+    row = index["sets"][0]
+    extra = {**row, "id": "new-default", "folder": "not-installed"}
+    row["default"] = False
+    index["sets"].append(extra)
+    _put(lib, index)
+    current = run_events(trace, **cfg, approvals=kept / "approvals.json")
+    assert next(e for e in current["cues"] if e["cue"] == "floor-walk")["status"] == "approved"
+
+
+def test_unknown_surface_and_bad_events_do_not_guess(tmp_path):
+    _recordings(tmp_path)
+    cfg = {"library": "library", "root": tmp_path}
+    trace = _put(tmp_path / "unknown.json", {"format": TRACE, "duration_ms": 1500,
+                   "events": [{"cue": "walk", "action": "step", "at_ms": 30}]})
+    r = run_events(trace, **cfg, output=tmp_path / "silent")
+    assert r["cues"][0]["status"] == "unknown-material"
+    assert r["playback"]["assignments"] == []
+    doc = json.loads(trace.read_text())
+    doc["events"].append({"cue": "walk", "action": "step", "at_ms": 100, "material": "stone"})
+    _put(trace, doc)
+    with pytest.raises(RequestRejected, match="conflicting"):
+        run_events(trace, **cfg)

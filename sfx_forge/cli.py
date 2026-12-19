@@ -74,6 +74,18 @@ def build_parser() -> argparse.ArgumentParser:
     rebuild.add_argument("--root", default=None)
     rebuild.add_argument("--json", action="store_true")
 
+    events = sub.add_parser("studio-events", help="audition a game event trace and report cue changes")
+    events.add_argument("trace", type=Path)
+    events.add_argument("--library", required=True)
+    events.add_argument("--root", default=None)
+    events.add_argument("--approvals", type=Path, help="previously pinned cue decisions")
+    events.add_argument("--approve", action="append", default=[], metavar="CUE",
+                        help="explicitly approve one cue in the saved output (repeatable)")
+    events.add_argument("--reviewed", type=Path, help="the audition report you listened to, required with --approve")
+    events.add_argument("--out", type=Path, help="new folder for preview, review page and JSON")
+    events.add_argument("--ambience", type=Path, help="optional local, cue-free mono 44.1 kHz PCM16 context bed")
+    events.add_argument("--json", action="store_true")
+
     server = sub.add_parser("studio-serve", help="open the private local request studio on loopback")
     server.add_argument("--library", required=True)
     server.add_argument("--root", default=None)
@@ -166,6 +178,19 @@ def main(argv: list[str] | None = None) -> int:
             result = rebuild_bundle(args.bundle, args.source_folder, args.folder, root=args.root)
             print(json.dumps(result, indent=2, sort_keys=True) if args.json
                   else f"Rebuilt {len(result['takes'])} verified takes to {args.folder}")
+            return 0
+        if args.command == "studio-events":
+            from .event_workflow import run_events
+            report = run_events(args.trace, library=args.library, root=args.root, approvals=args.approvals,
+                                approve=args.approve, reviewed=args.reviewed, ambience=args.ambience, output=args.out)
+            if args.json:
+                print(json.dumps(report, indent=2, sort_keys=True))
+            else:
+                print(f"{report['event_count']} events; {len(report['changes'])} cues to review.")
+                for cue in report["changes"]:
+                    print(f"- {cue['cue']}: {cue['status']} ({cue['event_count']})")
+                if args.out:
+                    print(f"Open {args.out / 'review.html'} to listen.")
             return 0
         if args.command == "studio-serve":
             from .studio_server import serve_studio

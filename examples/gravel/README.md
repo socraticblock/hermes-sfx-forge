@@ -65,3 +65,33 @@ are additional files, not replacements. `studio-rebuild` checks the stored room,
 original WAVs and any baked WAVs against a deterministic render before writing
 the restored pack with its room files and bakes. Room treatments are procedural mono effects, not measured
 models of particular rooms.
+
+### From gameplay events to a review
+
+Ask your agent to export events from a short play session. A trace uses
+`sfx-studio-event-trace-v1`, a `duration_ms` (up to 30 seconds), and an `events`
+array of timestamps with a stable `cue` ID and `action`. Supply `material` and
+`gait` from the game when known, not from a guess. Optionally mark
+`priority: "important"`, `silent: true`, or a named `space`. Reuse an ID for the
+same cue intent. The included sample is a simulated, engine-neutral trace.
+
+```sh
+sfx-forge studio-events examples/gravel/sample-events.json \
+  --root examples/gravel --library request-library --out /tmp/sfx-first-review --json
+```
+
+Open `review.html` in that output folder to hear the audition or read
+`report.json` from an agent. Matched footsteps use three real takes in rotation.
+Unmatched events stay unfilled and are counted; intentionally quiet events are
+not treated as gaps. Use `--ambience bed.wav` to hear the timeline over a local,
+cue-free mono 44.1 kHz PCM16 bed. The mix is for audition, not a shipped game mix
+or a claim about what a player can hear.
+
+After you decide a cue is right, run the same trace again with
+`--approve gravel-walk --reviewed /tmp/sfx-first-review/report.json --out /tmp/sfx-kept-review`.
+The reviewed report pins the audio and intent you actually heard. Future runs can take its
+`--approvals /tmp/sfx-kept-review/approvals.json`. An intact approved set stays
+pinned even if the catalog default changes. Changed, new and missing material
+stays visible; existing approvals are not replaced unless you explicitly
+approve a candidate. A no-output run prints just the report. Nothing writes to
+the game or calls an LLM.

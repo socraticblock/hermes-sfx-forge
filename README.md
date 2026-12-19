@@ -9,11 +9,18 @@ so the two interfaces cannot drift.
 
 ## Agent SFX Studio: experimental recorded Foley
 
-The main tools below still synthesize by default. The optional, agent-agnostic
-`foley` CLI handles local recorded takes without changing the Hermes plugin or
-installing anything into a game. It includes a local request desk that deliberately
-returns no audio when there is no exact curated match. See [the pilot
-quickstart](FOLEY_PILOT.md) and [product direction](PRODUCT.md).
+The main tools below still synthesize by default. The optional Studio works
+offline, without Hermes or a model:
+
+- `studio-serve`: type a sound request, listen, and keep the WAVs, recipe and credits.
+- `studio` and `studio-spaces`: export the same sets and optional procedural room
+  treatments from the command line. No exact recording means no substitute.
+- `studio-events`: audition a short timestamped game trace, see gaps, and carry
+  reviewed cues forward without re-reviewing unchanged audio.
+
+[Try the gravel walkthrough](examples/gravel/README.md), or see [recorded Foley
+setup](FOLEY_PILOT.md) and [product direction](PRODUCT.md). No command installs
+anything in a game.
 
 ## What the synthesis tools are not
 

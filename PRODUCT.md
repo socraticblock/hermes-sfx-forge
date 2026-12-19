@@ -47,7 +47,12 @@ better.
   reproducible Foley variations, validate WAVs and export provenance.
 - Listening desk: compare local takes at equal cadence, optionally blind
   under the same bed. It is a standalone file, not game runtime or hosting.
-- First full synthetic study: one arcane family with charge, release and
+- Request desk: type, listen at a sensible cadence, and keep a reproducible
+  bundle. Room treatments stay separate unless explicitly baked.
+- Gameplay event review: import a bounded timeline, audition exact matches over a
+  local bed, find gaps, and carry forward only explicitly reviewed choices.
+  Game capture adapters and broader source libraries are outside this slice.
+- Later synthetic study: one arcane family with charge, release and
   impact; a small number of authored directions. Compare the whole event,
   including how release and sound-of-impact avoid blending together on repeat.
   Parts remain individually exportable. The study is not a generic prompt
