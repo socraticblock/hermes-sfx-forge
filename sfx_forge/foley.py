@@ -164,14 +164,15 @@ def _render(take, inputs):
     return data, entry
 
 
-def render_foley(source_folder, folder, *, root=None, curated_event=None):
-    """Read an explicit local recipe, then write a separate no-overwrite pack."""
+def prepare_foley(source_folder, *, root=None, curated_event=None, raw_recipe=None):
+    """Validate and render in memory without creating an output directory."""
     source_folder = validate_name(source_folder)
-    folder = validate_name(folder)
-    _require(source_folder != folder, "source and output folders must differ")
     root = workspace_root(root)
     with open_pack(root, source_folder) as (_, fd):
-        raw_recipe = _read(fd, "manifest.json", MAX_RECIPE)
+        if raw_recipe is None:
+            raw_recipe = _read(fd, "manifest.json", MAX_RECIPE)
+        _require(isinstance(raw_recipe, bytes) and len(raw_recipe) <= MAX_RECIPE,
+                 "recipe exceeds size limit")
         try:
             recipe = json.loads(raw_recipe, object_pairs_hook=_unique_keys)
         except (ValueError, RecursionError) as exc:
@@ -214,15 +215,31 @@ def render_foley(source_folder, folder, *, root=None, curated_event=None):
                 "recipe_sha256": _sha(raw_recipe), "sources": sources, "takes": entries,
                 "renderer_version": RENDERER_VERSION, "numpy": np.__version__,
                 "scipy": scipy.__version__, "passed": True}
+    return raw_recipe, manifest, {entry["file"]: data for data, entry in rendered}
+
+
+def write_foley(prepared, folder, *, root=None):
+    """Write a verified in-memory pack without replacing existing output."""
+    _, manifest, audio = prepared
+    root = workspace_root(root)
     payload = (json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False) + "\n").encode()
     with open_pack(root, folder, create=True) as (out, fd), pack_write_lock(fd):
         # An unfinished pack or unrelated files are not a fresh output folder.
         _require(set(os.listdir(fd)) <= {".sfx-pack.lock"}, "refusing to overwrite a nonempty folder")
-        for data, entry in rendered:
-            atomic_write(out / entry["file"], lambda f, b=data: f.write(b), directory_fd=fd)
-        for entry in entries:
+        for filename, data in audio.items():
+            atomic_write(out / filename, lambda f, b=data: f.write(b), directory_fd=fd)
+        for entry in manifest["takes"]:
             _require(_sha(_read(fd, entry["file"], MAX_WAV)) == entry["sha256"],
                      f"written bytes did not verify: {entry['file']}")
         # This is the completion marker. Never publish a passing pack before readback.
         atomic_write(out / "manifest.json", lambda f: f.write(payload), directory_fd=fd)
     return manifest
+
+
+
+def render_foley(source_folder, folder, *, root=None, curated_event=None):
+    """Read an explicit local recipe, then write a separate no-overwrite pack."""
+    _require(validate_name(source_folder) != validate_name(folder),
+             "source and output folders must differ")
+    return write_foley(prepare_foley(source_folder, root=root, curated_event=curated_event),
+                       folder, root=root)

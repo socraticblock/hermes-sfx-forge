@@ -1,6 +1,8 @@
 import hashlib
 from http.client import HTTPConnection
 import json
+from io import BytesIO
+from zipfile import ZipFile
 from threading import Thread
 
 import numpy as np
@@ -8,6 +10,7 @@ import pytest
 from scipy.io import wavfile
 
 from sfx_forge import studio_server
+from sfx_forge.studio_bundle import rebuild_bundle
 
 
 @pytest.fixture
@@ -112,6 +115,34 @@ def test_plan_no_match_and_render_only_id_scoped_audio(desk):
     assert code == 200 and result["status"] == "rendered"
     takes = result["manifest"]["takes"]
     assert len(takes) == 3
+    assert not list(desk.root.glob("studio-*"))
+    code, headers, bundle = _http(desk, "GET", result["bundle_url"])
+    assert code == 200 and headers["Content-Disposition"] == 'attachment; filename="gravel-walk.zip"'
+    assert headers["Content-Type"] == "application/zip"
+    with ZipFile(BytesIO(bundle)) as archive:
+        assert set(archive.namelist()) == {"recipe.json", "manifest.json", "CREDITS.txt",
+                                          *(take["file"] for take in takes)}
+        assert b"Fixture" in archive.read("CREDITS.txt")
+        assert archive.read("recipe.json") == (desk.root / "source/manifest.json").read_bytes()
+        expected = json.loads(archive.read("manifest.json"))
+        assert all("preview_url" not in take for take in expected["takes"])
+    path = desk.root / "kept.zip"
+    path.write_bytes(bundle)
+    tampered = desk.root / "tampered.zip"
+    with ZipFile(path) as original, ZipFile(tampered, "w") as modified:
+        for name in original.namelist():
+            content = original.read(name)
+            modified.writestr(name, (bytes([content[0] ^ 1]) + content[1:])
+                              if name == takes[0]["file"] else content)
+    from sfx_forge.core import RequestRejected
+    with pytest.raises(RequestRejected, match="saved file does not match"):
+        rebuild_bundle(tampered, "source", "tampered", root=desk.root)
+    assert not (desk.root / "tampered").exists()
+    # The external source recipe is not needed when rebuilding the kept one.
+    (desk.root / "source/manifest.json").unlink()
+    assert rebuild_bundle(path, "source", "rebuilt", root=desk.root) == expected
+    for take in takes:
+        assert hashlib.sha256((desk.root / "rebuilt" / take["file"]).read_bytes()).hexdigest() == take["sha256"]
     for take in takes:
         url = take["preview_url"]
         code, headers, audio = _http(desk, "GET", url)
@@ -129,12 +160,14 @@ def test_hashed_preview_retention_is_bounded(desk, monkeypatch):
     _recordings(desk.root)
     monkeypatch.setattr(studio_server, "_MAX_PREVIEW_PACKS", 1)
     _, _, body = _post(desk, render=True)
-    first = json.loads(body)["manifest"]["takes"][0]["preview_url"]
+    first_result = json.loads(body)
+    first = first_result["manifest"]["takes"][0]["preview_url"]
     _, _, body = _post(desk, render=True)
     second = json.loads(body)["manifest"]["takes"][0]["preview_url"]
     assert first != second and _http(desk, "GET", first)[0] == 404
     assert _http(desk, "GET", second)[0] == 200
-    assert len(list(desk.root.glob("studio-*"))) == 2
+    assert _http(desk, "GET", first_result["bundle_url"])[0] == 404
+    assert not list(desk.root.glob("studio-*"))
 
 
 def test_preview_reads_require_verified_local_wav(desk, monkeypatch):
@@ -143,10 +176,34 @@ def test_preview_reads_require_verified_local_wav(desk, monkeypatch):
 
     def workflow(*args, **kwargs):
         result = original(*args, **kwargs)
-        rendered = kwargs["root"] / kwargs["folder"] / result["manifest"]["takes"][0]["file"]
-        rendered.write_bytes(b"not the verified wav")
+        result["_prepared"][2][result["manifest"]["takes"][0]["file"]] = b"not the verified wav"
         return result
 
     monkeypatch.setattr(studio_server, "handle_request", workflow)
     assert _post(desk, render=True)[0] == 500
     assert not desk.previews
+
+
+def test_cli_keep_rebuild_no_overwrite_or_substitution(desk, capsys):
+    from sfx_forge.cli import main
+    _recordings(desk.root)
+    path = desk.root / "kept.zip"
+    args = ["studio", "footsteps on gravel", "--library", "library",
+            "--root", str(desk.root), "--bundle", str(path), "--json"]
+    assert main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["bundle"] == str(path) and "_prepared" not in result
+    audio = path.read_bytes()
+    assert main(args) == 1
+    assert path.read_bytes() == audio
+    capsys.readouterr()
+    no_match = desk.root / "no-match.zip"
+    assert main(["studio", "running footsteps on gravel", "--library", "library",
+                 "--root", str(desk.root), "--bundle", str(no_match)]) == 3
+    assert not no_match.exists()
+    assert main(["studio-rebuild", str(path), "--source-folder", "source", "--folder",
+                 "restored", "--root", str(desk.root)]) == 0
+    (desk.root / "source/test.wav").write_bytes(b"wrong recording")
+    assert main(["studio-rebuild", str(path), "--source-folder", "source", "--folder",
+                 "wrong", "--root", str(desk.root)]) == 2
+    assert not (desk.root / "wrong").exists()

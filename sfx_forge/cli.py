@@ -55,8 +55,17 @@ def build_parser() -> argparse.ArgumentParser:
     request.add_argument("description")
     request.add_argument("--library", required=True)
     request.add_argument("--root", default=None)
-    request.add_argument("--folder", help="render only when an output folder is provided")
+    output = request.add_mutually_exclusive_group()
+    output.add_argument("--folder", help="render an unpacked set in the workspace")
+    output.add_argument("--bundle", type=Path, help="keep WAVs, credits and recipe together in a new ZIP")
     request.add_argument("--json", action="store_true")
+
+    rebuild = sub.add_parser("studio-rebuild", help="rebuild a kept ZIP with its local source WAVs")
+    rebuild.add_argument("bundle", type=Path)
+    rebuild.add_argument("--source-folder", required=True)
+    rebuild.add_argument("--folder", required=True)
+    rebuild.add_argument("--root", default=None)
+    rebuild.add_argument("--json", action="store_true")
 
     server = sub.add_parser("studio-serve", help="open the private local request studio on loopback")
     server.add_argument("--library", required=True)
@@ -114,7 +123,15 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "studio":
             from .request_workflow import handle_request
-            result = handle_request(args.description, library=args.library, root=args.root, folder=args.folder)
+            result = handle_request(args.description, library=args.library, root=args.root,
+                                    folder=args.folder, audition=args.bundle is not None)
+            if args.bundle is not None and result["status"] == "rendered":
+                from .studio_bundle import bundle_bytes
+                data = bundle_bytes(result.pop("_prepared"))
+                # A user-specified path, created exclusively; never replace an export.
+                with args.bundle.open("xb") as target:
+                    target.write(data)
+                result["bundle"] = str(args.bundle)
             if args.json:
                 print(json.dumps(result, indent=2, sort_keys=True))
             else:
@@ -124,8 +141,14 @@ def main(argv: list[str] | None = None) -> int:
                 if result["selected"]:
                     print(f"{result['selected']['id']}: {result['selected']['reason']}")
                 if result["status"] == "rendered":
-                    print(f"Rendered {len(result['manifest']['takes'])} takes to {result['folder']}")
+                    print(f"Rendered {len(result['manifest']['takes'])} takes to {result.get('bundle', result.get('folder'))}")
             return 0 if result["status"] in ("planned", "rendered") else 3
+        if args.command == "studio-rebuild":
+            from .studio_bundle import rebuild_bundle
+            result = rebuild_bundle(args.bundle, args.source_folder, args.folder, root=args.root)
+            print(json.dumps(result, indent=2, sort_keys=True) if args.json
+                  else f"Rebuilt {len(result['takes'])} verified takes to {args.folder}")
+            return 0
         if args.command == "studio-serve":
             from .studio_server import serve_studio
             serve_studio(root=args.root, library=args.library, port=args.port)

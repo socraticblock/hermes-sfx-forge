@@ -21,3 +21,22 @@ Try `"running footsteps on gravel"` or `"footsteps on stone"` against this
 one-pack library: both should report no match, with no sound output. Load the
 exported WAVs into the [listening desk](../../studio/audition.html) to compare
 them with another set. The filename, hash and raw-wave QA do not certify taste.
+
+### Listen, Keep, rebuild
+
+In the local browser desk, submit `footsteps on gravel`
+to hear the three distinct contacts in sequence. **Keep** downloads a ZIP containing
+the WAVs, credits, exact recipe and result manifest. Previewing creates no saved pack.
+
+The equivalent command-line export and rebuild are:
+
+```sh
+sfx-forge studio "footsteps on gravel" --library request-library --root examples/gravel --bundle gravel-walk.zip
+sfx-forge studio-rebuild gravel-walk.zip --source-folder gravel-recipe --folder rebuilt-gravel --root examples/gravel
+```
+
+Keep does not bundle the raw source. To rebuild, retain the original local WAV with
+the same filename and hash. The saved recipe replaces the need for the original
+source recipe file. The rebuild checks the manifest and WAV hashes (including
+renderer and library versions) before writing to a new output folder. It will not
+silently substitute recordings or replace an existing pack.

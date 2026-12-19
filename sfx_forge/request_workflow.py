@@ -38,7 +38,7 @@ def _load_index(root, library):
     return sets
 
 
-def handle_request(text, *, library, root=None, folder=None):
+def handle_request(text, *, library, root=None, folder=None, audition=False):
     """Plan without an output folder, or render one exact curated set."""
     validate_name(library)
     if folder is not None:
@@ -72,7 +72,11 @@ def handle_request(text, *, library, root=None, folder=None):
         result["assumptions"].append(f"No pace was specified; selected the curated {selected['gait']} set.")
     result.update(status="planned", selected=selected,
                   reason="Exact action and material match; using one credited recording for three separate contacts.")
-    if folder is not None:
+    if audition:
+        from .foley import prepare_foley
+        prepared = prepare_foley(selected["folder"], root=workspace, curated_event=selected["id"])
+        result.update(status="rendered", manifest=prepared[1], _prepared=prepared)
+    elif folder is not None:
         _require(folder != selected["folder"], "output folder must not be the source recipe")
         manifest = render_foley(selected["folder"], folder, root=workspace, curated_event=selected["id"])
         result.update(status="rendered", folder=folder, manifest=manifest)

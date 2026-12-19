@@ -11,14 +11,16 @@ import re
 import secrets
 
 from .core import RequestRejected
-from .paths import PathRejected, open_pack, open_regular, validate_name, workspace_root
+from .paths import PathRejected, validate_name, workspace_root
 from .request_workflow import handle_request
+from .studio_bundle import bundle_bytes
 
 _LOOPBACK = "127.0.0.1"
 _MAX_BODY = 4096
 _MAX_PREVIEW_PACKS = 4
 _MAX_PREVIEW_BYTES = 180 * 1024  # Over 2 seconds of 44.1 kHz mono int16 WAV.
 _AUDIO_PATH = re.compile(r"/audio/([0-9a-f]{32})/([a-z0-9][a-z0-9_-]{0,39})\.wav")
+_BUNDLE_PATH = re.compile(r"/bundle/([0-9a-f]{32})\.zip")
 _BYTE_RANGE = re.compile(r"bytes=([0-9]{0,10})-([0-9]{0,10})")
 _HEX_SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -56,29 +58,30 @@ class _StudioServer(HTTPServer):
         client.settimeout(5)
         return client, address
 
-    def remember_previews(self, folder, result):
+    def remember_previews(self, result):
+        prepared = result.pop("_prepared")
         takes = result["manifest"]["takes"]
         if not isinstance(takes, list) or not 1 <= len(takes) <= 6:
             raise RequestRejected("invalid preview set")
         opaque = secrets.token_hex(16)
         preview = {}
-        with open_pack(self.root, folder) as (_, fd):
-            for take in takes:
-                ident = validate_name(take["id"])
-                filename = f"{ident}.wav"
-                digest = take["sha256"]
-                if (take["file"] != filename or ident in preview or not isinstance(digest, str)
-                        or not _HEX_SHA256.fullmatch(digest)):
-                    raise RequestRejected("invalid preview take")
-                with open_regular(fd, filename, max_bytes=_MAX_PREVIEW_BYTES) as source:
-                    data = source.read(_MAX_PREVIEW_BYTES + 1)
-                if (not data or len(data) > _MAX_PREVIEW_BYTES
-                        or hashlib.sha256(data).hexdigest() != digest):
-                    raise RequestRejected("preview bytes did not verify")
-                preview[ident] = data
+        for take in takes:
+            ident = validate_name(take["id"])
+            filename = f"{ident}.wav"
+            digest = take["sha256"]
+            if (take["file"] != filename or ident in preview or not isinstance(digest, str)
+                    or not _HEX_SHA256.fullmatch(digest)):
+                raise RequestRejected("invalid preview take")
+            data = prepared[2][filename]
+            if (not data or len(data) > _MAX_PREVIEW_BYTES
+                    or hashlib.sha256(data).hexdigest() != digest):
+                raise RequestRejected("preview bytes did not verify")
+            preview[ident] = data
+        zipped = bundle_bytes(prepared)
         for take in takes:
             take["preview_url"] = f"/audio/{opaque}/{take['id']}.wav"
-        self.previews[opaque] = preview
+        result["bundle_url"] = f"/bundle/{opaque}.zip"
+        self.previews[opaque] = (preview, zipped, validate_name(result["selected"]["id"]))
         while len(self.previews) > _MAX_PREVIEW_PACKS:
             self.previews.popitem(last=False)
 
@@ -141,12 +144,23 @@ class _StudioHandler(BaseHTTPRequestHandler):
         if self.path == "/":
             self._send(200, self.server.html, "text/html; charset=utf-8")
             return
+        bundle = _BUNDLE_PATH.fullmatch(self.path)
+        if bundle:
+            pack = self.server.previews.get(bundle[1])
+            if pack is None:
+                self._error(404, "Preview expired. Run the request again.")
+                return
+            _, zipped, event = pack
+            self._send(200, zipped, "application/zip",
+                       [("Content-Disposition", f'attachment; filename="{event}.zip"')])
+            return
         match = _AUDIO_PATH.fullmatch(self.path)
         if not match:
             self._error(404, "Not found.")
             return
         opaque, ident = match.groups()
-        data = self.server.previews.get(opaque, {}).get(ident)
+        pack = self.server.previews.get(opaque)
+        data = pack[0].get(ident) if pack else None
         if data is None:
             self._error(404, "Preview is not available in this session.")
             return
@@ -204,16 +218,15 @@ class _StudioHandler(BaseHTTPRequestHandler):
                 or not isinstance(payload["description"], str) or type(payload["render"]) is not bool):
             self._error(400, "Provide a description string and a render boolean only.")
             return
-        folder = f"studio-{secrets.token_hex(16)}" if payload["render"] else None
         try:
             result = handle_request(payload["description"], library=self.server.library,
-                                    root=self.server.root, folder=folder)
+                                    root=self.server.root, audition=payload["render"])
         except (PathRejected, RequestRejected, OSError):
             self._error(422, "The configured library or output could not be read or rendered.")
             return
         if result["status"] == "rendered":
             try:
-                self.server.remember_previews(folder, result)
+                self.server.remember_previews(result)
             except (PathRejected, RequestRejected, OSError, KeyError, TypeError):
                 self._error(500, "Rendered preview bytes could not be verified.")
                 return
