@@ -509,6 +509,109 @@ def test_paired_choice_is_reused_but_never_approves_and_expires_on_change(tmp_pa
     assert stale["playback"]["comparison"]["decision"] is None
 
 
+@pytest.mark.parametrize("which", ["preview", "reference"])
+@pytest.mark.parametrize("receipt", ["review-receipt.json", "report.json"])
+def test_browser_approval_rejects_changed_audition_audio(tmp_path, which, receipt):
+    _recordings(tmp_path)
+    trace = _trace(tmp_path)
+    rate = 44100
+    ref = tmp_path / "existing.wav"
+    x = np.zeros(round(4.2 * rate), dtype=np.int16)
+    x[4500:6000] = 1900
+    wavfile.write(ref, rate, x)
+    opts = dict(root=tmp_path, library="library", reference=ref)
+    review = tmp_path / "pair"
+    report = run_events(trace, **opts, output=review)
+    comparison = report["playback"]["comparison"]
+    choice = _put(tmp_path / "pick.json", {
+        "format": "sfx-studio-comparison-choice-v1", "pair_sha256": comparison["pair_sha256"],
+        "choice": "prefer-candidate"})
+    changed = review / f"{which}.wav"
+    changed.write_bytes(changed.read_bytes() + b"\0")
+    dest = tmp_path / f"out-{which}-{receipt}"
+    with pytest.raises(RequestRejected, match=f"{which} audio changed"):
+        run_events(trace, **opts, decision=choice, approve=["floor-walk"],
+                   reviewed=review / receipt, output=dest)
+    assert not dest.exists()
+
+
+@pytest.mark.parametrize("which", ["candidate", "reference"])
+def test_browser_approval_rejects_changed_presentation_copy(tmp_path, which):
+    _recordings(tmp_path)
+    trace = _trace(tmp_path)
+    rate = 44100
+    ref = tmp_path / "existing.wav"
+    x = np.zeros(round(4.2 * rate), dtype=np.int16)
+    x[4500:6000] = 1900
+    wavfile.write(ref, rate, x)
+    opts = dict(root=tmp_path, library="library", reference=ref)
+    review = tmp_path / "pair"
+    report = run_events(trace, **opts, output=review)
+    comparison = report["playback"]["comparison"]
+    order = comparison["order"]
+    choice = _put(tmp_path / "pick.json", {
+        "format": "sfx-studio-comparison-choice-v1", "pair_sha256": comparison["pair_sha256"],
+        "choice": "prefer-candidate"})
+    swapped = order.index("reference" if which == "candidate" else "candidate") + 1
+    changed = review / f"version-{order.index(which) + 1}.wav"
+    changed.write_bytes((review / f"version-{swapped}.wav").read_bytes())
+    dest = tmp_path / f"out-{which}"
+    with pytest.raises(RequestRejected, match=f"version-{order.index(which) + 1}.wav audio changed"):
+        run_events(trace, **opts, decision=choice, approve=["floor-walk"],
+                   reviewed=review / "review-receipt.json", output=dest)
+    assert not dest.exists()
+
+
+def test_browser_approval_binds_receipt_to_regenerated_preview(tmp_path):
+    _recordings(tmp_path)
+    trace = _trace(tmp_path)
+    rate = 44100
+    ref = tmp_path / "existing.wav"
+    x = np.zeros(round(4.2 * rate), dtype=np.int16)
+    x[4500:6000] = 1900
+    wavfile.write(ref, rate, x)
+    opts = dict(root=tmp_path, library="library", reference=ref)
+    review = tmp_path / "pair"
+    report = run_events(trace, **opts, output=review)
+    comparison = report["playback"]["comparison"]
+    choice = _put(tmp_path / "pick.json", {
+        "format": "sfx-studio-comparison-choice-v1", "pair_sha256": comparison["pair_sha256"],
+        "choice": "prefer-candidate"})
+    altered = review / "preview.wav"
+    altered.write_bytes(altered.read_bytes() + b"\0")
+    receipt_path = review / "review-receipt.json"
+    receipt = json.loads(receipt_path.read_text())
+    receipt["preview_sha256"] = hashlib.sha256(altered.read_bytes()).hexdigest()
+    receipt_path.write_text(json.dumps(receipt))
+    dest = tmp_path / "out"
+    with pytest.raises(RequestRejected, match="does not match the regenerated comparison"):
+        run_events(trace, **opts, decision=choice, approve=["floor-walk"],
+                   reviewed=receipt_path, output=dest)
+    assert not dest.exists()
+
+
+def test_blind_page_uses_neutral_version_copies_and_hides_answer_files(tmp_path):
+    _recordings(tmp_path)
+    trace = _trace(tmp_path)
+    ref = tmp_path / "existing.wav"
+    rate = 44100
+    x = np.zeros(round(4.2 * rate), dtype=np.int16)
+    x[4500:6000] = 1900
+    wavfile.write(ref, rate, x)
+    review = tmp_path / "pair"
+    report = run_events(trace, root=tmp_path, library="library", reference=ref, output=review)
+    order = report["playback"]["comparison"]["order"]
+    html = (review / "review.html").read_text()
+    for leaked in ("reference.wav", "preview.wav", "report.json", "review-receipt.json", "approvals.json"):
+        assert leaked not in html
+    assert 'data-track="version-1.wav"' in html and 'data-track="version-2.wav"' in html
+    assert '<p id="blind-result" role="status"></p>' in html
+    roles = {"reference": (review / "reference.wav").read_bytes(),
+             "candidate": (review / "preview.wav").read_bytes()}
+    for i, role in enumerate(order, 1):
+        assert (review / f"version-{i}.wav").read_bytes() == roles[role]
+
+
 def test_latch_one_shot_plays_only_at_release_and_wall_stays_silent(tmp_path, capsys):
     _recordings(tmp_path)
     catalog = tmp_path / "library/manifest.json"
