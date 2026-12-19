@@ -4,7 +4,7 @@ Record or import gameplay events, audition matching sounds in context, and
 export the exact cues you approve. The preview is offline after setup and works
 with any coding agent, or none. It does not change a game on its own.
 
-**Start here:** [Install and hear real gravel footsteps](examples/gravel/README.md#first-listen-from-a-fresh-checkout).
+**Start here:** [Compare a sound and try it in a tiny game](examples/first-run/README.md). For a single request, [try the gravel listening desk](examples/gravel/README.md#first-listen-from-a-fresh-checkout).
 
 - `studio-serve`: request a sound, listen at gameplay pace, and keep its WAVs and recipe.
 - `studio-events`: audition a play session, find missing sounds, and pin reviewed cues.

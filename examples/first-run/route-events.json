@@ -1,0 +1,98 @@
+{
+  "format": "sfx-studio-event-trace-v1",
+  "label": "Gravel crossing",
+  "duration_ms": 5200,
+  "events": [
+    {
+      "at_ms": 300,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 600,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 900,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 1200,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 1500,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 2400,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 2700,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 3000,
+      "cue": "gravel-walk",
+      "action": "step",
+      "material": "gravel",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 3300,
+      "cue": "boardwalk-walk",
+      "action": "step",
+      "material": "wood",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 3600,
+      "cue": "boardwalk-walk",
+      "action": "step",
+      "material": "wood",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 3900,
+      "cue": "boardwalk-walk",
+      "action": "step",
+      "material": "wood",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 4200,
+      "cue": "boardwalk-walk",
+      "action": "step",
+      "material": "wood",
+      "gait": "walk"
+    },
+    {
+      "at_ms": 4500,
+      "cue": "boardwalk-walk",
+      "action": "step",
+      "material": "wood",
+      "gait": "walk"
+    }
+  ]
+}

@@ -11,29 +11,24 @@ two sounds over the same bed, remember a blind choice, and export exact approved
 WAVs with a cue map and credits. A small browser fixture has played the exported
 gravel set. These are workflow checks, not creative approval or a public release.
 
-The current first-listen example gets a developer to gravel audio from a source
-checkout. Its bundled trace is simulated. To try A/B, the developer still has to
-make and align a reference track. The installed package includes the request
-desk but not the demo manifests. Those are the first gaps to close.
+The [first-run demo](examples/first-run/README.md) supplies a saved game trace,
+two aligned versions and a disposable game that plays the exported cue map.
+It runs from a source checkout; the installed package still includes the request
+desk, not the demo. The earlier standalone gravel example still uses a simulated
+trace.
 
-## 1. Build one complete example that ships no private assets
+## 1. Prove one complete first run
 
-- [ ] Record a short event trace from a tiny example game. Include an audible
-  cue, a pause, and at least one intentional silence or unmatched event.
-- [ ] Prepare a documented, rights-cleared incumbent and a genuinely different
-  candidate. Use the same timing and context for both. Label reconstructed
-  context as such; don't imply it is a capture.
-- [ ] Provide one command or launch path after setup that opens the blind
-  player. Supply the reference and timing rather than making the newcomer
-  assemble them. Keep any asset download explicit and verify its hash.
-- [ ] Document install-to-listen, choose, approve deliberately, export, and
-  play the map in the receiver. The Studio must never edit the game.
-
-**Pass:** From a clean documented Linux setup, someone new can hear both
-versions and explain which does the game's job better without author help.
-Record time to first audio and any detours. Keeping current or choosing neither
-produces no replacement. A separate explicit approval exports only matching
-bytes, and the receiver plays them from the map. Unmatched cues stay unmatched.
+- [x] Capture the tiny game route, with a pause, eight gravel steps and five
+  unmatched boardwalk steps.
+- [x] Prepare a blind comparison with the example game's generated incumbent,
+  real recorded gravel and a shared procedural outdoor bed.
+- [x] Verify a clean Linux install, explicit source download, same-position A/B,
+  and deliberate approval. Keeping current and choosing neither export nothing.
+  The receiver plays the exact three approved WAVs; no boardwalk substitution.
+- [ ] Watch a first-time listener complete the guide and see whether the cues
+  are easy to judge. Headless Chromium verified playback and the download path
+  at 390 px; it did not judge taste or test a physical phone speaker.
 
 ## 2. Validate one real one-shot in context
 

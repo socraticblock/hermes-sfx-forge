@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gravel crossing</title>
+<style>
+body{background:#19201f;color:#edf2eb;font:1rem/1.5 system-ui;max-width:38rem;margin:2rem auto;padding:0 1rem}
+canvas{width:100%;border-radius:.7rem}button,a{color:inherit}button{min-height:44px;background:#2f413a;border:1px solid #8bac9e;border-radius:.4rem;margin-right:.4rem}
+</style>
+<h1>Gravel crossing</h1>
+<p>Walk from gravel, stop briefly, then cross onto wooden boards.</p>
+<canvas width="480" height="168" aria-label="Gravel on the left and wooden boards on the right"></canvas>
+<p><button id="walk" disabled>Walk the route</button><button id="save" disabled>Save event trace</button></p>
+<p id="status" role="status">Loading route audio…</p>
+<script>
+"use strict";
+const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
+const walk = document.querySelector("#walk"), save = document.querySelector("#save");
+const status = document.querySelector("#status");
+const route = {trace: null, played: []};
+window.route = route;
+const start = 20, split = 280, finish = 424, stride = 30, speed = 100, rest = 600, duration = 5200;
+const gravelId = "gravel-walk", packPath = "./game-pack/";
+let map, audio, bank, bed, incumbent;
+function draw(x) {
+  ctx.fillStyle = "#26342c"; ctx.fillRect(0, 0, 480, 168);
+  ctx.fillStyle = "#646d64"; ctx.fillRect(0, 64, split, 67);
+  ctx.fillStyle = "#76583f"; ctx.fillRect(split, 64, 480 - split, 67);
+  ctx.fillStyle = "#edf2eb"; ctx.font = "16px system-ui";
+  ctx.fillText("Gravel", 20, 47); ctx.fillText("Boardwalk", 300, 47);
+  ctx.fillStyle = "#ecd08b"; ctx.beginPath(); ctx.arc(x, 97, 12, 0, 2 * Math.PI); ctx.fill();
+}
+draw(start);
+async function load(url, as) {
+  const response = await fetch(url);
+  if (!response.ok) throw Error("Could not load " + url);
+  return response[as]();
+}
+async function chooseMap() {
+  // Demo server serves only the prepared output directory.
+  const response = await fetch(packPath + "cue-map.json");
+  if (response.status === 404) return null;
+  if (!response.ok) throw Error("Could not load the cue map.");
+  const raw = await response.json();
+  if (raw.format !== "sfx-studio-approved-export-v1" || !raw.cues?.[gravelId]?.takes?.length) {
+    throw Error("Expected a pack approved for gravel-walk.");
+  }
+  return raw.cues[gravelId];
+}
+async function decode(path) { return audio.decodeAudioData(await load(path, "arrayBuffer")); }
+function play(buffer, when) {
+  const node = audio.createBufferSource(); node.buffer = buffer;
+  node.connect(audio.destination); node.start(when);
+}
+chooseMap().then(result => {
+  map = result; walk.disabled = false;
+  status.textContent = map ? "Approved pack loaded." : "Using the example game's existing audio.";
+}).catch(error => { status.textContent = error.message; });
+walk.onclick = async () => {
+  walk.disabled = save.disabled = true; route.trace = null; route.played = [];
+  try {
+    audio ||= new AudioContext(); await audio.resume();
+    bed ||= await decode("./context.wav");
+    if (map) bank ||= await Promise.all(map.takes.map(take => decode(packPath + take.file)));
+    else incumbent ||= await decode("./incumbent.wav");
+    const zero = audio.currentTime + .09, events = [];
+    play(bed, zero);
+    if (!map) play(incumbent, zero);
+    let next = start + stride, count = 0;
+    status.textContent = "Walking…";
+    function frame() {
+      const ms = Math.max(0, (audio.currentTime - zero) * 1000);
+      // Hold at the fifth footfall, then resume the same walking speed.
+      const stop = 5 * stride / speed * 1000;
+      const progress = ms < stop ? ms : Math.max(stop, ms - rest);
+      const x = Math.min(finish, start + progress / 1000 * speed);
+      draw(x);
+      while (next <= x) {
+        const position = (next - start) / speed * 1000;
+        const at_ms = Math.round(position + (position > stop ? rest : 0));
+        const gravel = next < split;
+        events.push({at_ms, cue: gravel ? gravelId : "boardwalk-walk",
+                     action: "step", material: gravel ? "gravel" : "wood", gait: "walk"});
+        if (map && gravel) {
+          const take = count++ % bank.length;
+          play(bank[take], Math.max(audio.currentTime, zero + at_ms / 1000));
+          route.played.push({at_ms, file: map.takes[take].file});
+        }
+        next += stride;
+      }
+      if (ms < duration) { requestAnimationFrame(frame); return; }
+      route.trace = {format: "sfx-studio-event-trace-v1", label: "Gravel crossing", duration_ms: duration, events};
+      walk.disabled = save.disabled = false;
+      status.textContent = map ? `Route complete. ${route.played.length} approved steps played; boardwalk unmatched.` : "Route complete. Save the event trace if you want to inspect it.";
+    }
+    requestAnimationFrame(frame);
+  } catch (error) { status.textContent = error.message; walk.disabled = false; }
+};
+save.onclick = () => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(route.trace, null, 2) + "\n"], {type:"application/json"}));
+  const a = document.createElement("a"); a.href = url; a.download = "route-events.json"; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+};
+</script>
+</html>
