@@ -399,7 +399,7 @@ def test_agent_catalog_and_request_suggestion(desk, capsys):
     args = ["--library", "library", "--root", str(desk.root), "--json"]
     assert main(["studio-catalog", *args]) == 0
     result = json.loads(capsys.readouterr().out)
-    assert result["sets"][0]["material"] == "gravel" and result["sets"][0]["availability"] == "not-checked"
+    assert result["sets"][0]["material"] == "gravel" and result["sets"][0]["availability"] == "sources-present"
     assert main(["studio", "--action", "step", "--material", "gravel", "--gait", "walk", *args]) == 0
     exact = json.loads(capsys.readouterr().out)
     assert exact["selected"]["id"] == "gravel-walk"
@@ -447,7 +447,7 @@ def test_review_keeps_gap_times_and_notes_ambience_provenance(tmp_path):
     assert report["playback"]["ambience"] == {"sha256": hashlib.sha256(bed.read_bytes()).hexdigest(),
                                               "credit": "Local test bed", "license_verified": False}
     html = (review / "review.html").read_text()
-    assert "Listen at 0:03.800" in html and "Hear all 3 takes (1 in timeline)" in html
+    assert "Listen at 0:03.800" in html and "Hear all 3 takes (1 fully present in timeline)" in html
     assert "Context bed: Local test bed" in html
 
 
@@ -530,3 +530,17 @@ def test_latch_one_shot_plays_only_at_release_and_wall_stays_silent(tmp_path, ca
     assert [(x["at_ms"], x["cue"]) for x in r["playback"]["assignments"]] == [(650, "pull-release")]
     assert r["coverage"]["intentional_silence_events"] == 1
     assert len(next(x for x in r["cues"] if x["cue"] == "pull-release")["bank_files"]) == 1
+
+
+def test_browser_catalog_reports_local_presence_and_unsupported_requests(desk):
+    _recordings(desk.root)
+    assert _http(desk, "GET", "/api/catalog")[0] == 403
+    headers = {"X-Studio-Token": desk.token}
+    status, _, payload = _http(desk, "GET", "/api/catalog", headers=headers)
+    assert status == 200 and json.loads(payload)["sets"][0]["availability"] == "sources-present"
+    (desk.root / "source/test.wav").unlink()
+    status, _, payload = _http(desk, "GET", "/api/catalog", headers=headers)
+    assert status == 200 and json.loads(payload)["sets"][0]["availability"] == "missing-files"
+    status, _, payload = _post(desk, "basic staff cast", True)
+    result = json.loads(payload)
+    assert status == 200 and result["status"] == "unsupported" and "bundle_url" not in result

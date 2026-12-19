@@ -19,9 +19,9 @@ def test_positive(text, material, gait):
 
 @pytest.mark.parametrize("text", [
     "footsteps", "footsteps on stone or gravel", "walking and running on wood",
-    "sword impact on stone", "gravelling footsteps", "woodwind running", "footsteps on pebbles",
+    "gravelling footsteps", "woodwind running", "footsteps on pebbles",
     "heavy boots walking on wet stone", "footsteps on gravel, not wood", "no gravel footsteps",
-    "bow release then footsteps on gravel", "sprint on gravel", "99 steps on stone",
+    "sprint on gravel", "99 steps on stone",
     "three gravel footsteps", "footsteps on gravel x3", "give me a few samples of gravel steps",
     "stone steps plus reverb", "footsteps on gravel/stone", "running on snowy gravel",
     "", "   ", None, "x" * 321,
@@ -73,3 +73,11 @@ def test_ambiguous_gate_has_choices_preserving_weight():
 ])
 def test_mechanical_intent_does_not_drop_conflicting_details(text):
     assert interpret_request(text)["status"] == "needs-clarification"
+
+
+@pytest.mark.parametrize("text", ["sword impact on stone", "bow release then footsteps on gravel",
+                                  "light mace hit", "basic staff cast"])
+def test_unsupported_weapon_requests_are_not_treated_as_ambiguous(text):
+    result = interpret_request(text)
+    assert result["status"] == "unsupported"
+    assert result["action"] is None and "not searchable" in result["reasons"][0]

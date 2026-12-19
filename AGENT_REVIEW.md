@@ -24,7 +24,9 @@ sfx-forge studio-review prepare examples/first-run/route-events.json \
   --out gravel-session --json
 ```
 
-Use a fresh output directory. Read the JSON result; retain `session_id` alongside the outgoing message and attach the **ordered comparison audio** at `phone_preview`. Keep the answer key, source files, and session metadata local. Send only to someone authorized to hear the material. A phone clip in a private chat does not authorize a public upload.
+Use a fresh output directory. Read the JSON result; retain `session_id` alongside the outgoing message. Check `level_check.warning`: correct a
+noticeable mismatch and prepare a new pair, or disclose it without identifying
+the versions. Attach the **ordered comparison audio** at `phone_preview`. Keep the answer key, source files, and session metadata local. Send only to someone authorized to hear the material. A phone clip in a private chat does not authorize a public upload.
 
 Ask: **“Which fits the scene: the first, the second, or neither? You can also keep the current sound.”** The order is session-specific. Do not describe either option as the new sound.
 
@@ -42,4 +44,5 @@ Use the returned decision, not the ordinal, to determine what to hand off. If th
 
 ## Replace the demo with a real scene
 
-For “fix the gate sound,” identify the **moving gate**, not the lever click that triggers it. Obtain a short timestamped event trace, the aligned current cue track, and a licensed candidate from the local library. If available, supply the same aligned ambience to both options, without duplicating the incumbent cue in that bed. The agent or game provides these inputs; this command does not infer events from arbitrary code or footage. Treat an unclear target, missing source, or failed preparation as a gap, not permission to substitute a chest sound. Use normal project permissions; never run an unfamiliar game's scripts just to inspect its assets. A successful review supplies a handoff, not permission to change or deploy the game.
+For “fix the gate sound,” identify the **moving gate**, not the lever click that triggers it. Obtain a short timestamped event trace, the aligned current cue track, and a licensed candidate from the local library. If available, supply the same aligned ambience to both options, without duplicating the incumbent cue in that bed. The agent or game provides these inputs; this command does not infer events from arbitrary code or footage. The paired review needs at least one complete presentation of each take; leave enough
+room for the last tail before the preview fade. Treat an unclear target, missing source, or failed preparation as a gap, not permission to substitute a chest sound. Use normal project permissions; never run an unfamiliar game's scripts just to inspect its assets. A successful review supplies a handoff, not permission to change or deploy the game.

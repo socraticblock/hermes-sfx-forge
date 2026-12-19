@@ -110,7 +110,8 @@ or a claim about what a player can hear.
 
 After you decide a cue is right, run the same trace again with
 `--approve gravel-walk --reviewed /tmp/sfx-first-review/review-receipt.json --out /tmp/sfx-kept-review`.
-The receipt pins the cue bank and intent; approving it does not approve the mix. You can hear all takes on the review page. Future runs can take its
+This is a separate dry-bank approval, not an A/B choice or mix approval. Listen
+to the individual WAVs on the dry review page. Future runs can take its
 `--approvals /tmp/sfx-kept-review/approvals.json`. An intact approved set stays
 pinned even if the catalog default changes. Changed, new and missing material
 stays visible; existing approvals are not replaced unless you explicitly
@@ -133,8 +134,9 @@ sfx-forge studio-events trace.json --root examples/gravel --library request-libr
 
 Use 0 dB only for a bed already at its intended level. The player in
 `review.html` switches A/B at the same point and uses the same ambience and
-one shared peak-safety adjustment. It does not infer loudness or approve a
-mix. Match the cues beforehand if you want to compare texture rather than level;
+one shared peak-safety adjustment. A cue-only RMS or sample-peak gap of 3 dB
+or more is flagged; this is not perceptual loudness matching. Match cues
+beforehand if you want to compare texture rather than level;
 only share tracks and context audio you have permission to share.
 
 
@@ -165,8 +167,13 @@ same playhead position; the identities are revealed when you choose a version
 or **Neither**. Add `--review-note 'What should the player understand?'` for a
 short listening prompt. Download the choice JSON, then pass it back as
 `--decision comparison-choice.json` on a later render. It is reused only when
-the exact pair and event timeline match. Keeping the current sound or choosing
-neither never approves, exports, or installs a replacement.
+the exact pair and event timeline match. To approve a paired candidate, use
+the same trace, reference and bed, the paired review receipt, the downloaded
+choice, and `--approve`. Every exported take needs at least one complete,
+non-silent placement before the end fade. Extend the recording if a take
+is cut off. Keeping the current sound or choosing neither never approves,
+exports, or installs a replacement. Older v1 receipts lack the review mode;
+make a fresh receipt before signing off.
 
 For a single confirmed mechanical latch release, an agent may use a curated
 `action: "latch"` set with `material: "metal"`, `gait: null`, and one credited

@@ -6,8 +6,9 @@ import json
 import re
 
 from .core import RequestRejected
-from .foley import _object, _read, _require, _text, _unique_keys, prepare_foley, write_foley
-from .paths import PathRejected, open_pack, validate_name, workspace_root
+from .foley import (MAX_RECIPE, MAX_WAV, RECIPE_FORMAT, _object, _read, _require, _text,
+                    _unique_keys, prepare_foley, write_foley)
+from .paths import PathRejected, open_pack, open_regular, validate_name, workspace_root
 from .request_intent import ONE_SHOTS, interpret_request
 
 INDEX_FORMAT = "recorded-foley-request-library-v1"
@@ -49,6 +50,36 @@ def _load_index(root, library):
     return sets
 
 
+def describe_catalog(library, root=None):
+    """List local sets and the presence of sources, without decoding or trusting them."""
+    workspace = workspace_root(root)
+    entries = _load_index(workspace, library)
+    availability = {}
+    for row in entries:
+        folder = row["folder"]
+        if folder in availability:
+            continue
+        try:
+            with open_pack(workspace, folder) as (_, fd):
+                recipe = json.loads(_read(fd, "manifest.json", MAX_RECIPE), object_pairs_hook=_unique_keys)
+                _object(recipe, "format event sources takes", "catalog recipe")
+                sources = recipe["sources"]
+                _require(recipe["format"] == RECIPE_FORMAT and isinstance(sources, dict)
+                         and 1 <= len(sources) <= 16, "invalid catalog sources")
+                for name in sources:
+                    with open_regular(fd, validate_name(name) + ".wav", max_bytes=MAX_WAV):
+                        pass
+            availability[folder] = "sources-present"
+        except (OSError, ValueError, RecursionError) as exc:
+            availability[folder] = ("missing-files" if isinstance(exc, FileNotFoundError)
+                                    or isinstance(exc.__cause__, FileNotFoundError) else "unavailable")
+    return {"format": "sfx-studio-catalog-v1", "sets": [
+        {"id": row["id"], "action": row["action"], "material": row["material"], "gait": row["gait"],
+         "default": row["default"], "reason": row["reason"], "kind": row.get("kind", "recording"),
+         "availability": availability[row["folder"]],
+         **({"weight": row["weight"]} if "weight" in row else {})} for row in entries]}
+
+
 def prefer_recordings(choices):
     """An exact recording outranks a layered approximation for the same intent."""
     return [item for item in choices if item.get("kind", "recording") == "recording"] or choices
@@ -71,7 +102,8 @@ def handle_request(text, *, library, root=None, folder=None, audition=False, int
     result = {"format": RESULT_FORMAT, "status": intent["status"], "intent": intent,
               "assumptions": [], "reason": None, "selected": None}
     if intent["status"] != "understood":
-        result["reason"] = "The request could not be resolved without guessing."
+        result["reason"] = ("This request type is not searchable in the Studio catalog."
+                            if intent["status"] == "unsupported" else "The request could not be resolved without guessing.")
         return result
     workspace = workspace_root(root)
     choices = [

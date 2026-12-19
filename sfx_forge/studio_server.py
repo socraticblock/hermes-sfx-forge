@@ -12,7 +12,7 @@ import secrets
 
 from .core import RequestRejected
 from .paths import PathRejected, validate_name, workspace_root
-from .request_workflow import handle_request
+from .request_workflow import describe_catalog, handle_request
 from .studio_bundle import bundle_bytes
 from .studio_space import room_impulse
 
@@ -149,6 +149,17 @@ class _StudioHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/":
             self._send(200, self.server.html, "text/html; charset=utf-8")
+            return
+        if self.path == "/api/catalog":
+            if not self._exact("X-Studio-Token", self.server.token):
+                self._error(403, "Open the local Studio page to read its catalog.")
+                return
+            try:
+                catalog = describe_catalog(self.server.library, self.server.root)
+            except (OSError, ValueError):
+                self._error(404, "No readable local request catalog. Check the Studio setup.")
+                return
+            self._json(200, catalog)
             return
         response = _SPACE_PATH.fullmatch(self.path)
         if response:

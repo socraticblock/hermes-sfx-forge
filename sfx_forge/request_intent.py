@@ -18,6 +18,8 @@ _WRAPPER = re.compile(
 _GLUE = {"a", "an", "the", "some", "on", "across", "over", "of", "at", "pace",
          "floor", "flooring", "surface", "sound", "sounds", "effect", "effects", "sfx",
          "please"}
+_UNSUPPORTED_WEAPONS = {"blade", "sword", "hatchet", "axe", "mace", "bow", "shortbow",
+                        "arrow", "staff", "spell", "magic", "archery", "weapon"}
 _NEGATION = {"no", "not", "without", "except", "excluding", "avoid", "never", "neither"}
 _NUMBERS = {"one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
             "ten", "single", "double", "pair", "couple", "few", "several", "dozen"}
@@ -115,6 +117,11 @@ def interpret_request(text: str) -> dict:
     words = line.split()
     if set(words) & _NEGATION:
         reasons.append("Exclusions are not supported; state only the sound you want.")
+        return result
+
+    if set(words) & _UNSUPPORTED_WEAPONS:
+        result["status"] = "unsupported"
+        reasons.append("Weapon and spell requests are not searchable here. Use a prepared Foley recipe for these cues.")
         return result
 
     if set(words) & (_GATE | _CHEST | _LATCH):

@@ -152,6 +152,25 @@ class TestEventComparison(unittest.TestCase):
             self.assertLessEqual(np.max(np.abs(resample_poly(pcm,4,1))),10 ** (-1/20))
         self.assertLessEqual(report["reference_estimated_true_peak_dbtp"], -1.0)
 
+    def test_level_warning_is_cue_only_and_preserves_the_gain(self):
+        hit = _tone(100, amp=6000)
+        stem = np.zeros(22050, dtype="<i2")
+        stem[4410:4410+hit.size] = np.rint(hit / 2)
+        bed = _wav(_tone(500, hz=240, amp=15000))
+        _, _, stats = render_event_comparison(500, [(100, _wav(hit))], reference=_wav(stem),
+                                              ambience=bed, ambience_gain_db=0)
+        levels = stats["comparison"]["level_check"]
+        self.assertAlmostEqual(levels["rms_gap_db"], 6.0, places=1)
+        self.assertAlmostEqual(levels["peak_gap_db"], 6.0, places=1)
+        self.assertIn("not loudness-matched", levels["warning"])
+        self.assertEqual(stats["comparison"]["shared_gain_linear"], 1.0)
+
+    def test_full_presentations_use_rate_and_end_fade_and_ignore_zero(self):
+        cue = _wav(_tone(100))
+        _, stats = render_event_preview(500, [(400, cue), (400, cue, {"rate": 2}),
+                                               (0, cue, {"gain": 0}), (499, cue)])
+        self.assertEqual(stats["fully_presented_indices"], [1])
+
     def test_candidate_peak_trims_quiet_reference_by_the_same_factor(self):
         stem = np.zeros(22050, dtype="<i2")
         stem[4410:6174] = _tone(40)

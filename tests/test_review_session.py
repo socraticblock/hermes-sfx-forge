@@ -127,3 +127,46 @@ def test_candidate_cannot_claim_session_record_path(tmp_path, bank):
         resolve_session(dest, expected_session=got["session_id"], choice=version,
                         bundle=dest / "resolved.json")
     assert not (dest / "resolved.json").exists()
+
+
+def test_full_placement_is_required_but_repeat_can_supply_it(tmp_path, bank):
+    from sfx_forge.event_workflow import run_events
+
+    trace, _, old, _, _, kwargs = bank
+    doc = json.loads(trace.read_text())
+    first = doc["events"][0]
+    doc["events"] = [{**first, "at_ms": t} for t in (30, 330, 999)]
+    trace.write_text(json.dumps(doc))
+    args = dict(kwargs, reference=old / "preview.wav")
+    with pytest.raises(ValueError, match="complete placement"):
+        prepare_session(trace, **args, cue="dry", out=tmp_path / "truncated")
+    assert not (tmp_path / "truncated").exists()
+    review = tmp_path / "pair"
+    result = run_events(trace, **args, output=review)
+    pair = result["playback"]["comparison"]["pair_sha256"]
+    assert result["playback"]["comparison"]["incomplete_cues"] == ["dry"]
+    assert len(result["cues"][0]["fully_presented_takes"]) == 2
+    receipt = review / "review-receipt.json"
+    with pytest.raises(ValueError, match="does not support approving"):
+        run_events(trace, **args, output=tmp_path / "no-choice", approve=["dry"], reviewed=receipt)
+    with pytest.raises(ValueError, match="cannot approve a dry bank"):
+        run_events(trace, **kwargs, output=tmp_path / "mislabeled", approve=["dry"], reviewed=receipt)
+    choice = tmp_path / "candidate.json"
+    choice.write_text(json.dumps({"format": "sfx-studio-comparison-choice-v1", "pair_sha256": pair,
+                                  "choice": "prefer-candidate"}))
+    with pytest.raises(ValueError, match="complete placement"):
+        run_events(trace, **args, output=tmp_path / "incomplete", decision=choice,
+                   approve=["dry"], reviewed=receipt)
+    dry = tmp_path / "dry-only"
+    run_events(trace, **kwargs, output=dry)
+    run_events(trace, **kwargs, output=tmp_path / "dry-approved",
+               approve=["dry"], reviewed=dry / "review-receipt.json")
+
+    # One earlier complete presentation makes a later cropped repeat harmless.
+    doc["events"] = [{**first, "at_ms": t} for t in (30, 150, 250, 999)]
+    trace.write_text(json.dumps(doc))
+    session = prepare_session(trace, **args, cue="dry", out=tmp_path / "complete")
+    actual = json.loads((tmp_path / "complete/session.json").read_text())
+    pick = actual["snapshot"]["order"].index("candidate") + 1
+    assert resolve_session(session["session_dir"], expected_session=session["session_id"], choice=pick,
+                           bundle=tmp_path / "complete.zip")["status"] == "exported"

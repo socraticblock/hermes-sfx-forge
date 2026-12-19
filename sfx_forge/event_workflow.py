@@ -17,7 +17,7 @@ from .studio_space import baked_takes, room_impulse, space_names
 TRACE = "sfx-studio-event-trace-v1"
 REPORT = "sfx-studio-event-report-v1"
 APPROVALS = "sfx-studio-event-approvals-v1"
-REVIEW = "sfx-studio-review-receipt-v1"
+REVIEW = "sfx-studio-review-receipt-v2"
 CHOICE = "sfx-studio-comparison-choice-v1"
 CHOICES = ("keep-current", "prefer-candidate", "neither")
 MAX_REVIEW_BYTES = 4 * 1024 * 1024
@@ -196,28 +196,41 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
         review_note = review_note.strip()
     decisions = _load_approvals(approvals)
     review_tokens = {}
+    reviewed_pair = None
     if approve:
         _require(output is not None and reviewed is not None,
                  "explicit approvals require a new --out directory and the --reviewed report")
         review = _data(reviewed, MAX_REVIEW_BYTES)
         _require(isinstance(review, dict), "expected a saved audition receipt or report")
+        _require(review.get("format") != "sfx-studio-review-receipt-v1",
+                 "old receipt cannot distinguish dry and paired review; prepare a fresh review")
         if review.get("format") == REVIEW:
-            _require(_fields(review, ("format", "preview_sha256", "cues"))
+            _require(_fields(review, ("format", "preview_sha256", "cues", "mode"), ("pair_sha256",))
+                     and review["mode"] in ("dry-bank", "paired")
+                     and ("pair_sha256" in review) == (review["mode"] == "paired")
                      and isinstance(review["preview_sha256"], str)
                      and _HASH.fullmatch(review["preview_sha256"])
                      and isinstance(review["cues"], dict) and len(review["cues"]) <= 16,
                      "invalid audition receipt")
             review_tokens = {validate_name(name): token for name, token in review["cues"].items()}
+            reviewed_pair = review.get("pair_sha256")
         else:
             # v1 reports from earlier versions still work, even if past the trace size limit.
             _require(review.get("format") == REPORT and isinstance(review.get("cues"), list)
                      and len(review["cues"]) <= 16 and isinstance(review.get("playback"), dict),
                      "expected a saved audition receipt or report")
+            paired_report = review["playback"].get("comparison")
+            if isinstance(paired_report, dict):
+                reviewed_pair = paired_report.get("pair_sha256")
             for item in review["cues"]:
                 _require(isinstance(item, dict), "invalid reviewed cue")
                 name = validate_name(item.get("cue"))
                 _require(name not in review_tokens, "duplicate cue in reviewed report")
                 review_tokens[name] = item.get("approval_token")
+        _require(reviewed_pair is None or (isinstance(reviewed_pair, str) and _HASH.fullmatch(reviewed_pair)),
+                 "invalid reviewed pair identifier")
+        _require(reference is not None or reviewed_pair is None,
+                 "paired receipt cannot approve a dry bank; prepare a separate dry review")
         _require(len(approve) == len(set(approve)) and set(approve) <= set(specs),
                  "approve each cue ID at most once and only if it appears in the trace")
     workspace = workspace_root(root)
@@ -249,7 +262,8 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
             decisions[cue] = {**candidate, "intent": spec}
             change = "explicitly-approved"
             status = "approved"
-            reason = "Cue bank approved. This does not approve the overall mix."
+            reason = ("Candidate chosen in the pinned comparison; only the cue bank is approved."
+                      if reference is not None else "Dry cue bank approved separately. This does not approve the overall mix.")
         rows[cue] = {"cue": cue, "status": status, "change": change, "event_count": counts[cue],
                      "priority": "important" if cue in important else "normal", "reason": reason,
                      "intent": spec, "match": match[0] if match else None, "approval_token": candidate,
@@ -308,6 +322,11 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
             "notes": "Timing and context are shared. Individual cue loudness was not automatically matched.",
         }
 
+    complete = {cue: set() for cue in matches}
+    for i in stats["fully_presented_indices"]:
+        event = assignments[i]
+        complete[event["cue"]].add(event["take"])
+    pair = None
     if reference_wav is not None:
         pair = _digest({"schema": CHOICE, "reference": report["playback"]["reference"]["preview_sha256"],
                         "candidate": preview_hash, "duration_ms": duration, "events": events,
@@ -318,11 +337,18 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
             _require(bool(placement) or saved_choice["choice"] != "prefer-candidate",
                      "a comparison without auditionable cues cannot prefer the candidate")
             current_choice = saved_choice
-        _require(not (approve and saved_choice and
-                      (not current_choice or current_choice["choice"] != "prefer-candidate")),
-                 "comparison decision does not support approving a candidate; review the current pair first")
+        if approve:
+            _require(reviewed_pair == pair, "review receipt does not identify the current pair; prepare a fresh comparison")
+            _require(current_choice and current_choice["choice"] == "prefer-candidate",
+                     "comparison decision does not support approving a candidate; review the current pair first")
+            for cue in approve:
+                _require(complete[cue] == {take["file"] for take in rows[cue]["match"]["takes"]},
+                         f"paired approval requires a complete placement for every take of {cue}; record a longer scene")
         report["playback"]["comparison"] = {"pair_sha256": pair, "order": order,
                                             "candidate_available": bool(placement), "review_note": review_note,
+                                            "level_check": stats["comparison"]["level_check"],
+                                            "incomplete_cues": [cue for cue in sorted(matches) if complete[cue] !=
+                                                                {take["file"] for take in rows[cue]["match"]["takes"]}],
                                             "decision": current_choice,
                                             "decision_status": "current" if current_choice else
                                                                "stale" if saved_choice else "unrecorded"}
@@ -332,6 +358,7 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
             heard[event["cue"]].add(event["take"])
     for cue in matches:
         rows[cue]["auditioned_takes"] = sorted(heard[cue])
+        rows[cue]["fully_presented_takes"] = sorted(complete[cue])
         rows[cue]["bank_files"] = [f"takes/{cue}/{take['file']}" for take in rows[cue]["match"]["takes"]]
     output = Path(output)
     output.mkdir(exist_ok=False)
@@ -344,7 +371,9 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
         for item, data in zip(rows[cue]["match"]["takes"], bank):
             (dst / item["file"]).write_bytes(data)
     _save(output / "review-receipt.json", {"format": REVIEW, "preview_sha256": preview_hash,
-                                           "cues": {k: rows[k]["approval_token"] for k in matches}})
+                                           "mode": "paired" if pair is not None else "dry-bank",
+                                           "cues": {k: rows[k]["approval_token"] for k in matches},
+                                           **({"pair_sha256": pair} if pair is not None else {})})
     (output / "review.html").write_text(_review_html(report), encoding="utf-8")
     _save(output / "approvals.json", {"format": APPROVALS, "cues": decisions})
     # Report written last as the completion marker.
@@ -371,11 +400,11 @@ def _review_html(report):
             buttons.append(f'<button type="button" data-at="{at}">Listen at {minutes}:{seconds:02d}.{millis:03d}</button>')
         bank = ""
         if e.get("bank_files") and not blind_pair:
-            count = len(e["auditioned_takes"])
+            count = len(e["fully_presented_takes"])
             banks = "".join(f'<p>Take {i} <audio controls preload="none" src="{escape(file)}"></audio></p>'
                             for i, file in enumerate(e["bank_files"], 1))
             bank = (f'<details><summary>Hear all {len(e["bank_files"])} takes '
-                    f'({count} in timeline)</summary>{banks}</details>')
+                    f'({count} fully present in timeline)</summary>{banks}</details>')
         entries.append(f"<li><strong>{escape(e['cue'])}</strong> · {escape(e['status'])} · "
                        f"{e['event_count']} event(s)<br>{escape(e['reason'])}<br>"
                        + " ".join(buttons) + bank + "</li>")
@@ -394,9 +423,16 @@ def _review_html(report):
                'Confirm you can share the bed before distributing the mix.</p>') if bed else ""
     paired = report["playback"].get("comparison")
     comparison, decision_script, track, current_status = "", "", "preview.wav", ""
+    level_notice = ""
     if paired:
         from .blind_review import BLIND_SCRIPT, blind_controls
         comparison = blind_controls(paired)
+        warning = paired["level_check"]["warning"]
+        if warning:
+            level_notice = f'<p role="status">{escape(warning)}</p>'
+        if paired["incomplete_cues"]:
+            level_notice += ("<p>This comparison does not fully present every take. Extend the scene "
+                             "or review the dry bank separately before approving a replacement.</p>")
         decision_script = BLIND_SCRIPT
         track = "reference.wav" if paired["order"][0] == "reference" else "preview.wav"
         if paired["decision_status"] == "stale":
@@ -409,7 +445,7 @@ button{{min-height:44px;padding:.3em .65em;margin:.25em .15em 0 0;background:#2f
 button:focus-visible,summary:focus-visible{{outline:2px solid #e7d095;outline-offset:2px}}
 </style>
 </head><body><h1>{label}</h1><p>{summary}</p>
-<audio id="timeline" controls preload="metadata" src="{track}"></audio>{comparison}{current_status}{context}
+<audio id="timeline" controls preload="metadata" src="{track}"></audio>{comparison}{level_notice}{current_status}{context}
 <h2>Cues to check</h2><ul>{listing}</ul>{reuse}
 <p>Listen for timing and clarity. Unmatched cues are not substituted. This does not change the game.</p>
 <p><a href="report.json">Full report and credits</a> · <a href="review-receipt.json">Review receipt</a> · <a href="approvals.json">Saved decisions</a></p>

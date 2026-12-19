@@ -22,6 +22,7 @@ AMBIENCE_GAIN_DB = -18.0
 END_FADE_MS = 20
 BED_EDGE_FADE_MS = 10
 PEAK_CEILING_DBTP = -1.0
+LEVEL_WARNING_DB = 3.0
 OVERSAMPLE = 4
 # Leave room for int16 rounding after estimating the 4× inter-sample peak.
 _PEAK_TARGET = 10 ** (PEAK_CEILING_DBTP / 20) - 0.0001
@@ -88,6 +89,8 @@ def _preview_length(duration_ms: int) -> int:
 def _mix_cues(duration_ms, length, cues):
     result = np.zeros(length, dtype=np.float64)
     count = cropped = 0
+    complete = []
+    fade_start = length - min(length, _samples(END_FADE_MS))
     try:
         events = iter(cues)
     except TypeError as exc:
@@ -120,8 +123,12 @@ def _mix_cues(duration_ms, length, cues):
         result[start:start + usable] += cue[:usable]
         count += 1
         cropped += int(usable < cue.size)
+        # Coverage certifies a complete non-silent placement, not that
+        # somebody listened or that the bed did not mask it.
+        if gain > 0 and start + cue.size <= fade_start and np.any(cue):
+            complete.append((index - 1, float(np.max(np.abs(cue)))))
 
-    return result, count, cropped
+    return result, count, cropped, complete
 
 
 def _read_bed(ambience, length, gain_db):
@@ -159,7 +166,7 @@ def _encode_preview(result, gain):
     return _write_pcm(pcm), _db(sample_peak), _db(true_peak)
 
 
-def _candidate_stats(duration_ms, length, cue_count, cropped, bed, bed_cropped,
+def _candidate_stats(duration_ms, length, cue_count, cropped, complete, bed, bed_cropped,
                      ambience_gain_db, shared_gain, sample_peak, true_peak):
     return {
         "duration_ms": duration_ms,
@@ -167,6 +174,7 @@ def _candidate_stats(duration_ms, length, cue_count, cropped, bed, bed_cropped,
         "sample_rate": RATE,
         "cue_count": cue_count,
         "cropped_cue_count": cropped,
+        "fully_presented_indices": [i for i, peak in complete if round(peak * shared_gain * _PCM_SCALE) > 0],
         "ambience": bed is not None,
         "ambience_gain_db": ambience_gain_db if bed is not None else None,
         "ambience_cropped": bed_cropped,
@@ -185,13 +193,32 @@ def render_event_preview(duration_ms, cues, *, ambience=None):
     in a particular listening environment or masking by the supplied bed.
     """
     length = _preview_length(duration_ms)
-    result, count, cropped = _mix_cues(duration_ms, length, cues)
+    result, count, cropped, complete = _mix_cues(duration_ms, length, cues)
     bed, bed_cropped = _read_bed(ambience, length, AMBIENCE_GAIN_DB)
     _finish_edges(result, bed)
     gain = _safe_gain(_peak(result)[1])
     wav, sample_peak, true_peak = _encode_preview(result, gain)
-    return wav, _candidate_stats(duration_ms, length, count, cropped, bed, bed_cropped,
+    return wav, _candidate_stats(duration_ms, length, count, cropped, complete, bed, bed_cropped,
                                  AMBIENCE_GAIN_DB, gain, sample_peak, true_peak)
+
+
+def _comparison_levels(ref, candidate):
+    # Compare cue-only signals over the same span, before the shared bed and
+    # safety trim. RMS and sample peak describe the signal, not perception.
+    rr, cr = (float(np.sqrt(np.mean(x * x))) for x in (ref, candidate))
+    rp, cp = (float(np.max(np.abs(x))) for x in (ref, candidate))
+    rms_gap = round(abs(_db(rr) - _db(cr)), 1) if rr and cr else None
+    peak_gap = round(abs(_db(rp) - _db(cp)), 1) if rp and cp else None
+    if bool(rr) != bool(cr):
+        warning = "One cue-only version is silent. Check the tracks before choosing."
+    elif not rr and not cr:
+        warning = "Both cue-only versions are silent."
+    elif max(rms_gap, peak_gap) >= LEVEL_WARNING_DB:
+        warning = (f"Level mismatch: {rms_gap:.1f} dB RMS and {peak_gap:.1f} dB peak difference "
+                   "before ambience. The mix was not loudness-matched.")
+    else:
+        warning = None
+    return {"rms_gap_db": rms_gap, "peak_gap_db": peak_gap, "warning": warning}
 
 
 def render_event_comparison(duration_ms, cues, *, reference, ambience=None,
@@ -209,19 +236,21 @@ def render_event_comparison(duration_ms, cues, *, reference, ambience=None,
     ref = _read_pcm(reference, max_ms=MAX_DURATION_MS, name="reference")
     if ref.size != length:
         raise RequestRejected(f"reference must have exactly {length} samples for this timeline")
-    candidate, count, cropped = _mix_cues(duration_ms, length, cues)
+    candidate, count, cropped, complete = _mix_cues(duration_ms, length, cues)
+    levels = _comparison_levels(ref, candidate)
     bed, bed_cropped = _read_bed(ambience, length, ambience_gain_db)
     _finish_edges(ref, bed)
     _finish_edges(candidate, bed)
     gain = _safe_gain(max(_peak(ref)[1], _peak(candidate)[1]))
     ref_wav, ref_sample_peak, ref_true_peak = _encode_preview(ref, gain)
     wav, sample_peak, true_peak = _encode_preview(candidate, gain)
-    stats = _candidate_stats(duration_ms, length, count, cropped, bed, bed_cropped,
+    stats = _candidate_stats(duration_ms, length, count, cropped, complete, bed, bed_cropped,
                              ambience_gain_db, gain, sample_peak, true_peak)
     stats["comparison"] = {
         "reference_sample_peak_dbfs": ref_sample_peak,
         "reference_estimated_true_peak_dbtp": ref_true_peak,
         "shared_peak_trim_db": _db(gain),
         "shared_gain_linear": gain,
+        "level_check": levels,
     }
     return ref_wav, wav, stats

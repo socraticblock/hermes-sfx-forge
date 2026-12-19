@@ -195,16 +195,12 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"{entry['id']}: {entry['recording']['title']} / {entry['recording']['author']}")
             return 0
         if args.command == "studio-catalog":
-            from .paths import workspace_root
-            from .request_workflow import _load_index
-            sets = _load_index(workspace_root(args.root), args.library)
-            data = [{"id": row["id"], "action": row["action"], "material": row["material"],
-                     "gait": row["gait"], "default": row["default"], "reason": row["reason"],
-                     "availability": "not-checked", "kind": row.get("kind", "recording"),
-                     **({"weight": row["weight"]} if "weight" in row else {})} for row in sets]
-            print(json.dumps({"format": "sfx-studio-catalog-v1", "sets": data}, indent=2)
-                  if args.json else "\n".join(f"{x['id']}: {x['action']} / {x['material']} / {x['gait']}" for x in data)
-                  or "No curated sets.")
+            from .request_workflow import describe_catalog
+            catalog = describe_catalog(args.library, args.root)
+            print(json.dumps(catalog, indent=2)
+                  if args.json else "\n".join(
+                      f"{x['id']}: {x['action']} / {x['material']} / {x['gait'] or '-'} ({x['availability']})"
+                      for x in catalog["sets"]) or "No curated sets.")
             return 0
         if args.command == "studio-spaces":
             from .studio_space import list_spaces
@@ -275,6 +271,8 @@ def main(argv: list[str] | None = None) -> int:
                 for cue in report["changes"]:
                     print(f"- {cue['cue']}: {cue['status']} ({cue['event_count']})")
                 if args.out:
+                    if warning := report["playback"]["stats"].get("comparison", {}).get("level_check", {}).get("warning"):
+                        print(f"Warning: {warning}")
                     print(f"Open {args.out / 'review.html'} to listen.")
             return 0
         if args.command == "studio-review":

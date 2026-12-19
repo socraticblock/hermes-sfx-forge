@@ -45,7 +45,9 @@ a:not(.button){color:var(--accent)}
 <form id="request-form">
 <label for="description">What should the player hear?</label>
 <input id="description" maxlength="320" type="text" autocomplete="off" spellcheck="false" placeholder="Footsteps on gravel" aria-describedby="supported" required>
-<p class="small" id="supported">Try footsteps by surface and pace, or a gate rise, lever pull or chest opening. What you can hear depends on your installed catalog.</p>
+<p class="small" id="supported">Search supports footsteps, gate motions, lever pulls and chest openings when the matching recordings are installed. Weapon and spell requests are not searchable.</p>
+<details id="catalog"><summary>What’s in this local catalog?</summary>
+<p class="small" id="catalog-status" role="status">Checking local sets…</p><ul id="catalog-sets"></ul></details>
 <div class="actions"><button id="preview" type="submit">Preview sound</button></div>
 <div class="choices"><button type="button" data-description="footsteps on gravel">Try gravel footsteps</button></div>
 </form>
@@ -103,6 +105,23 @@ function controls(){
   $("listen").textContent=play?"Stop":preview?.heard?"Play again":"Play preview";
 }
 function append(parent,tag,s){const node=document.createElement(tag);node.textContent=s;parent.appendChild(node);return node;}
+async function showCatalog(){
+  const message=$("catalog-status"), list=$("catalog-sets");
+  try{
+    const response=await fetch("/api/catalog",{mode:"same-origin",headers:API_HEADERS});
+    const data=await response.json();
+    if(!response.ok||!Array.isArray(data.sets))throw new Error("catalog unavailable");
+    list.replaceChildren();
+    for(const row of data.sets){
+      const label=row.id.replaceAll("-"," ");
+      const availability={"sources-present":"source files found; checked when previewing",
+        "missing-files":"setup needed: source files missing",unavailable:"setup needed: source unavailable"};
+      append(list,"li",label+" · "+(availability[row.availability]||"availability unknown"));
+    }
+    message.textContent=data.sets.length?"Only the listed sets can match.":"No sound sets are configured.";
+  }catch(_){message.textContent="No readable local catalog. Check the setup guide.";}
+}
+void showCatalog();
 function clearBeat(){for(const dot of beatDots)dot.classList.remove("active");}
 function halt(){
   if(play){
@@ -252,7 +271,7 @@ function display(data){
   const {status:state,intent={},selected}=data, rendered=state==="rendered";
   $("result").hidden=false;
   $("result-label").textContent=rendered?(data.match_kind==="recorded-recipe"?"Recipe built from recordings":"Matched recording"):"No audio rendered";
-  $("result-title").textContent=rendered?selected.id.replaceAll("-"," ").replace(/^./,c=>c.toUpperCase()):state==="unavailable"?"Recording not installed":"No exact set";
+  $("result-title").textContent=rendered?selected.id.replaceAll("-"," ").replace(/^./,c=>c.toUpperCase()):state==="unavailable"?"Recording not installed":state==="unsupported"?"Not searchable here":"No exact set";
   $("reason").textContent=data.reason||"No result was returned.";
   for(const part of [intent.action,intent.material,intent.gait||selected?.gait,intent.weight||selected?.weight])if(part)append($("tags"),"span",part);
   const notes=[...(data.assumptions||[]),...(intent.reasons||[])];

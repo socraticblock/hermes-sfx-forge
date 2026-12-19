@@ -51,14 +51,14 @@ def _snapshot(report, receipt, cue):
     rows = [row for row in report["cues"] if row["approval_token"] is not None]
     _require([r["cue"] for r in rows] == [cue],
              "prepare exactly one auditionable cue, matching the requested cue; nothing was approved")
-    heard = set(rows[0]["auditioned_takes"])
-    _require(heard == {take["file"] for take in rows[0]["match"]["takes"]},
-             "review is incomplete: the trace must audition every take in the proposed cue bank")
+    complete = set(rows[0]["fully_presented_takes"])
+    _require(complete == {take["file"] for take in rows[0]["match"]["takes"]},
+             "review is incomplete: to audition every take, each needs a complete placement before the end fade")
     play = report["playback"]
     return {"pair": play["comparison"]["pair_sha256"], "order": play["comparison"]["order"],
             "receipt": _hash(receipt), "reference": play["reference"],
             "ambience": play["ambience"], "assignments": play["assignments"],
-            "bank": rows[0]["match"], "auditioned_takes": rows[0]["auditioned_takes"]}
+            "bank": rows[0]["match"], "auditioned_takes": rows[0]["fully_presented_takes"]}
 
 
 def prepare_session(trace, *, library, root, reference, out, cue, ambience=None,
@@ -87,7 +87,8 @@ def prepare_session(trace, *, library, root, reference, out, cue, ambience=None,
         shutil.rmtree(dest)
         raise
     return {"session_id": _id(state), "session_dir": str(dest), "cue": cue, "media": media,
-            "phone_preview": str(dest / "phone-review.wav"), "prompt": PROMPT}
+            "phone_preview": str(dest / "phone-review.wav"),
+            "level_check": report["playback"]["comparison"]["level_check"], "prompt": PROMPT}
 
 
 def resolve_session(session_dir, *, choice, expected_session, bundle=None, reason=None):

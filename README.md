@@ -6,7 +6,8 @@ with any coding agent, or none. It does not change a game on its own.
 
 **Start here:** [Compare a sound and try it in a tiny game](examples/first-run/README.md). For a single request, [try the gravel listening desk](examples/gravel/README.md#first-listen-from-a-fresh-checkout).
 
-- `studio-serve`: request a sound, listen at gameplay pace, and keep its WAVs and recipe.
+- `studio-serve`: browse your local catalog, request a sound, listen at gameplay pace, and keep its WAVs and recipe.
+- `studio-catalog`: list indexed sets and check whether their source files are present. A preview still verifies the files. The starter catalog only includes gravel footsteps; weapon and spell WAVs need a separate Foley recipe.
 - `studio-events`: audition a play session, find missing sounds, and pin reviewed cues.
 - [Browser scene capture](SCENE_CAPTURE.md): record real cue timing and two aligned audio tracks from an opted-in game.
 - `studio-review`: [prepare a phone comparison and carry the human choice through to an exact export](AGENT_REVIEW.md).
