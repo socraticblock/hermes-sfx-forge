@@ -11,7 +11,7 @@ with any coding agent, or none. It does not change a game on its own.
 - `studio-export`: package the pinned WAVs, cue map, credits and recipes for a game.
 - `studio` and `studio-spaces`: use the same sound bank and room settings from a shell.
 
-[Recorded Foley setup](FOLEY_PILOT.md) · [Product direction](PRODUCT.md)
+[Recorded Foley setup](FOLEY_PILOT.md) · [Product direction](PRODUCT.md) · [Roadmap](ROADMAP.md)
 
 ## Existing SFX Forge tools
 
