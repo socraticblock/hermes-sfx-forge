@@ -52,7 +52,10 @@ def build_parser() -> argparse.ArgumentParser:
     design.add_argument("--json", action="store_true")
 
     request = sub.add_parser("studio", help="resolve a plain-language sound request to curated recordings")
-    request.add_argument("description")
+    request.add_argument("description", nargs="?")
+    request.add_argument("--action", help="exact catalog action ID, e.g. step")
+    request.add_argument("--material", help="exact catalog material ID, e.g. gravel")
+    request.add_argument("--gait", choices=("walk", "run"), help="optional exact pace")
     request.add_argument("--library", required=True)
     request.add_argument("--root", default=None)
     output = request.add_mutually_exclusive_group()
@@ -64,6 +67,11 @@ def build_parser() -> argparse.ArgumentParser:
                          help="also export processed WAVs in the bundle without replacing the dry takes")
     request.add_argument("--json", action="store_true")
 
+    catalog = sub.add_parser("studio-catalog", help="list curated request coverage and exact IDs")
+    catalog.add_argument("--library", required=True)
+    catalog.add_argument("--root", default=None)
+    catalog.add_argument("--json", action="store_true")
+
     spaces = sub.add_parser("studio-spaces", help="list stable IDs for offline room effects")
     spaces.add_argument("--json", action="store_true")
 
@@ -72,6 +80,8 @@ def build_parser() -> argparse.ArgumentParser:
     rebuild.add_argument("--source-folder", required=True)
     rebuild.add_argument("--folder", required=True)
     rebuild.add_argument("--root", default=None)
+    rebuild.add_argument("--strict-toolchain", action="store_true",
+                         help="require the archived dependency versions even when output bytes match")
     rebuild.add_argument("--json", action="store_true")
 
     events = sub.add_parser("studio-events", help="audition a game event trace and report cue changes")
@@ -81,9 +91,10 @@ def build_parser() -> argparse.ArgumentParser:
     events.add_argument("--approvals", type=Path, help="previously pinned cue decisions")
     events.add_argument("--approve", action="append", default=[], metavar="CUE",
                         help="explicitly approve one cue in the saved output (repeatable)")
-    events.add_argument("--reviewed", type=Path, help="the audition report you listened to, required with --approve")
+    events.add_argument("--reviewed", type=Path, help="the audition receipt or older report, required with --approve")
     events.add_argument("--out", type=Path, help="new folder for preview, review page and JSON")
     events.add_argument("--ambience", type=Path, help="optional local, cue-free mono 44.1 kHz PCM16 context bed")
+    events.add_argument("--ambience-credit", help="optional source/credit for the supplied context bed")
     events.add_argument("--json", action="store_true")
 
     server = sub.add_parser("studio-serve", help="open the private local request studio on loopback")
@@ -140,6 +151,17 @@ def main(argv: list[str] | None = None) -> int:
                 for entry in result["matches"]:
                     print(f"{entry['id']}: {entry['recording']['title']} / {entry['recording']['author']}")
             return 0
+        if args.command == "studio-catalog":
+            from .paths import workspace_root
+            from .request_workflow import _load_index
+            sets = _load_index(workspace_root(args.root), args.library)
+            data = [{"id": row["id"], "action": row["action"], "material": row["material"],
+                     "gait": row["gait"], "default": row["default"], "reason": row["reason"],
+                     "availability": "not-checked"} for row in sets]
+            print(json.dumps({"format": "sfx-studio-catalog-v1", "sets": data}, indent=2)
+                  if args.json else "\n".join(f"{x['id']}: {x['action']} / {x['material']} / {x['gait']}" for x in data)
+                  or "No curated sets.")
+            return 0
         if args.command == "studio-spaces":
             from .studio_space import list_spaces
             options = list_spaces()
@@ -152,8 +174,16 @@ def main(argv: list[str] | None = None) -> int:
             if args.bake_space and (args.bundle is None or args.space == "dry"):
                 raise RequestRejected("--bake-space requires --bundle and a non-dry space")
             from .request_workflow import handle_request
+            intent = None
+            if any(x is not None for x in (args.action, args.material, args.gait)):
+                if args.description is not None or args.action is None or args.material is None:
+                    raise RequestRejected("use either a description or --action and --material, with optional --gait")
+                from .request_intent import structured_intent
+                intent = structured_intent(args.action, args.material, args.gait)
+            if args.description is None and intent is None:
+                raise RequestRejected("provide a sound description or --action and --material")
             result = handle_request(args.description, library=args.library, root=args.root,
-                                    folder=args.folder, audition=args.bundle is not None)
+                                    folder=args.folder, audition=args.bundle is not None, intent=intent)
             if args.bundle is not None and result["status"] == "rendered":
                 from .studio_bundle import bundle_bytes
                 data = bundle_bytes(result.pop("_prepared"), space=args.space, bake=args.bake_space)
@@ -168,21 +198,28 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{result['status']}: {result['reason']}")
                 for assumption in result["assumptions"]:
                     print(assumption)
+                if suggestion := result["intent"].get("suggested_request"):
+                    print(f"Try ‘{suggestion['description']}’ only if the omitted details aren't required.")
                 if result["selected"]:
                     print(f"{result['selected']['id']}: {result['selected']['reason']}")
                 if result["status"] == "rendered":
                     print(f"Rendered {len(result['manifest']['takes'])} takes to {result.get('bundle', result.get('folder'))}")
-            return 0 if result["status"] in ("planned", "rendered") else 3
+            return 0 if result["status"] in ("planned", "rendered") else 2 if result["status"] == "unavailable" else 3
         if args.command == "studio-rebuild":
             from .studio_bundle import rebuild_bundle
-            result = rebuild_bundle(args.bundle, args.source_folder, args.folder, root=args.root)
+            result = rebuild_bundle(args.bundle, args.source_folder, args.folder, root=args.root,
+                                    strict_toolchain=args.strict_toolchain)
             print(json.dumps(result, indent=2, sort_keys=True) if args.json
                   else f"Rebuilt {len(result['takes'])} verified takes to {args.folder}")
+            if not args.json and "rebuild_toolchain" in result:
+                change = result["rebuild_toolchain"]
+                print(f"All saved files matched; toolchain changed from {change['archived']} to {change['current']}.")
             return 0
         if args.command == "studio-events":
             from .event_workflow import run_events
             report = run_events(args.trace, library=args.library, root=args.root, approvals=args.approvals,
-                                approve=args.approve, reviewed=args.reviewed, ambience=args.ambience, output=args.out)
+                                approve=args.approve, reviewed=args.reviewed, ambience=args.ambience,
+                                ambience_credit=args.ambience_credit, output=args.out)
             if args.json:
                 print(json.dumps(report, indent=2, sort_keys=True))
             else:

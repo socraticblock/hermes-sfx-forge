@@ -47,13 +47,12 @@ a:not(.button){color:var(--accent)}
 <input id="description" maxlength="320" type="text" autocomplete="off" spellcheck="false" placeholder="Footsteps on gravel" aria-describedby="supported" required>
 <p class="small" id="supported">This local pilot understands footsteps by surface and pace. It won’t substitute another surface or upload your request.</p>
 <div class="actions"><button id="preview" type="submit">Preview sound</button></div>
-<div class="choices" aria-label="Example requests"><button type="button" data-description="footsteps on gravel">Gravel footsteps</button><button type="button" data-description="running footsteps on gravel">Gravel running</button><button type="button" data-description="footsteps on stone">Stone footsteps</button></div>
+<div class="choices"><button type="button" data-description="footsteps on gravel">Try gravel footsteps</button></div>
 </form>
 <p id="main-status" class="status" role="status">Try “footsteps on gravel.”</p>
 <section id="result" hidden aria-labelledby="result-title">
-<p class="eyebrow" id="result-label"></p><h2 id="result-title"></h2><p id="reason"></p>
-<div class="tags" id="tags" aria-label="Matched sound"></div><ul id="details" hidden></ul>
-<div id="playback" hidden>
+<p class="eyebrow" id="result-label"></p><h2 id="result-title"></h2><div id="playback" hidden>
+<div class="actions"><button id="listen" class="secondary" type="button">Play preview</button><button id="keep" type="button" hidden>Keep WAVs + credits</button></div>
 <div class="beats" id="beats" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
 <p class="small" id="cadence"></p>
 <fieldset id="space">
@@ -65,10 +64,13 @@ a:not(.button){color:var(--accent)}
 </div>
 <p class="small" id="space-caption" aria-live="polite"></p>
 </fieldset>
-<div class="actions"><button id="listen" class="secondary" type="button">Play preview</button><a id="keep" class="button" download hidden>Keep WAVs + credits</a></div>
+
 <p class="status small" id="preview-status" role="status"></p>
 <p class="small" id="keep-note" hidden>Keep saves dry WAVs and credits, plus settings for any selected room.</p>
 </div>
+<p id="reason"></p>
+<div class="choices" id="recovery" hidden><button type="button" id="simplify" hidden></button><a class="button secondary" id="source-help" hidden href="https://github.com/socraticblock/hermes-sfx-forge/blob/feat/agent-sfx-studio-foley-pilot/examples/gravel/README.md" target="_blank" rel="noopener noreferrer">Open setup guide</a></div>
+<div class="tags" id="tags" aria-label="Matched sound"></div><ul id="details" hidden></ul>
 <details id="sources" hidden><summary>Takes &amp; recording credits</summary><ul id="take-list"></ul><ul id="source-list"></ul></details>
 </section>
 </main>
@@ -114,7 +116,9 @@ function halt(){
 function discard(){
   halt();preview=null;
   $("result").hidden=true;$("playback").hidden=true;$("sources").hidden=true;$("sources").open=false;
-  $("keep").hidden=true;$("keep").removeAttribute("href");$("keep-note").hidden=true;
+  $("recovery").hidden=true;$("source-help").hidden=true;$("simplify").hidden=true;
+  $("simplify").removeAttribute("data-suggestion");
+  $("keep").hidden=true;$("keep-note").hidden=true;
   $("tags").replaceChildren();$("details").replaceChildren();
   $("take-list").replaceChildren();$("source-list").replaceChildren();controls();
 }
@@ -147,8 +151,7 @@ function keepSpace(item){
   const missing=wetSpaces.filter(key=>item.roomFailures.has(key));
   $("space-caption").textContent=SPACES[item.space]+(missing.length?" Some spaces couldn’t load. Replay to retry.":"");
   if(!item.bundle)return;
-  const link=item.space==="dry"?item.bundle:item.bundle.slice(0,-4)+"/"+item.space+".zip";
-  $("keep").href=link;$("keep").hidden=false;$("keep-note").hidden=false;
+  $("keep").hidden=false;$("keep-note").hidden=false;
 }
 function wireRoom(job,key,buffer){
   if(!job.bus||job.rooms.has(key))return;
@@ -247,20 +250,31 @@ function display(data){
   const {status:state,intent={},selected}=data, rendered=state==="rendered";
   $("result").hidden=false;
   $("result-label").textContent=rendered?"Matched recording":"No audio rendered";
-  $("result-title").textContent=rendered?selected.id.replaceAll("-"," ").replace(/^./,c=>c.toUpperCase()):"No exact set";
+  $("result-title").textContent=rendered?selected.id.replaceAll("-"," ").replace(/^./,c=>c.toUpperCase()):state==="unavailable"?"Recording not installed":"No exact set";
   $("reason").textContent=data.reason||"No result was returned.";
   for(const part of [intent.action,intent.material,intent.gait||selected?.gait])if(part)append($("tags"),"span",part);
   const notes=[...(data.assumptions||[]),...(intent.reasons||[])];
   if(selected?.reason)notes.push(selected.reason);
   for(const line of notes)append($("details"),"li",line);
   $("details").hidden=notes.length===0;
-  if(!rendered)return false;
+  if(!rendered){
+    const suggestion=intent.suggested_request;
+    if(typeof suggestion?.description==="string"){
+      $("simplify").textContent="Try a simpler request: "+suggestion.description;
+      $("simplify").dataset.suggestion=suggestion.description;
+      $("simplify").hidden=false;$("recovery").hidden=false;
+    }
+    if(state==="unavailable"){
+      $("source-help").hidden=false;$("recovery").hidden=false;
+    }
+    return false;
+  }
 
   const takes=data.manifest?.takes||[], urls=takes.map(take=>take.preview_url);
   if(takes.length!==3||!urls.every(url=>typeof url==="string"&&WAV_URL.test(url)))return false;
   const running=selected.gait==="run";
   const bundle=typeof data.bundle_url==="string"&&BUNDLE_URL.test(data.bundle_url)?data.bundle_url:null;
-  preview={urls,bundle,space:"dry",roomFailures:new Set(),interval:running ? .285 : .35,buffers:null,heard:false};
+  preview={urls,bundle,fingerprint:data.preview_fingerprint,space:"dry",roomFailures:new Set(),interval:running ? .285 : .35,buffers:null,heard:false};
   $("playback").hidden=false;
   $("cadence").textContent=(running?"Running":"Walking")+" cadence · 8 steps · 3 recorded takes";
   keepSpace(preview);
@@ -283,12 +297,53 @@ async function submit(){
     const data=await response.json();
     if(!response.ok){status("main-status",data.error||"The studio couldn’t complete this request.",true);return;}
     if(display(data)){
+      preview.description=description;
       status("main-status",$("keep").hidden?"Preview ready; this set isn’t available to keep.":"Nothing is saved unless you keep it.");
       void listen(ready);
-    }else status("main-status",data.status==="rendered"?"This set’s preview is unavailable.":"No substitute was selected.",true);
+    }else status("main-status",data.status==="rendered"?"This set’s preview is unavailable.":data.status==="unavailable"?"Install the source WAV, then preview again.":"No substitute was selected.",true);
   }catch(_){status("main-status","Couldn’t reach the local studio. Check that it’s still running.",true);}
   finally{busy=false;controls();}
 }
+$("keep").addEventListener("click",async()=>{
+  const item=preview;
+  if(!item?.bundle)return;
+  const button=$("keep"), room=item.space;
+  const bundleUrl=()=>room==="dry"?item.bundle:item.bundle.slice(0,-4)+"/"+room+".zip";
+  button.disabled=true;
+  status("main-status","Preparing your "+room.replaceAll("-"," ")+" ZIP…");
+  try{
+    let response=await fetch(bundleUrl(),{mode:"same-origin",cache:"no-store"});
+    if(response.status===404){
+      const retry=await fetch("/api/request",{method:"POST",mode:"same-origin",headers:API_HEADERS,
+        body:JSON.stringify({description:item.description,render:true})});
+      const data=await retry.json();
+      if(preview!==item)return;
+      if(!retry.ok||data.status!=="rendered"||!item.fingerprint||
+          data.preview_fingerprint!==item.fingerprint||!BUNDLE_URL.test(data.bundle_url||"")){
+        status("main-status","Couldn’t refresh the same recording. Preview again before keeping.",true);
+        return;
+      }
+      item.bundle=data.bundle_url;
+      response=await fetch(bundleUrl(),{mode:"same-origin",cache:"no-store"});
+    }
+    if(!response.ok)throw new Error("Keep failed");
+    const blob=await response.blob();
+    if(preview!==item)return;
+    const url=URL.createObjectURL(blob), link=document.createElement("a");
+    const name=/filename="([a-z0-9_-]+\.zip)"/.exec(response.headers.get("Content-Disposition")||"");
+    link.href=url;
+    link.download=name?.[1]||"studio-sound.zip";
+    document.body.append(link);link.click();link.remove();
+    window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+    status("main-status","ZIP ready: dry WAVs, recipe, credits"+(room==="dry"?".":", and room settings."));
+  }catch(_){
+    if(preview===item)status("main-status","Couldn’t save the ZIP. Try Keep again.",true);
+  }finally{button.disabled=false;}
+});
+$("simplify").addEventListener("click",()=>{
+  const suggestion=$("simplify").dataset.suggestion;
+  if(!busy&&suggestion){$("description").value=suggestion;void submit();}
+});
 $("request-form").addEventListener("submit",event=>{event.preventDefault();void submit();});
 $("listen").addEventListener("click",()=>{
   if(play){halt();status("preview-status","Preview stopped.");}

@@ -7,14 +7,32 @@ which the recordist labels CC0. Save the publisher's [mono BWF source](https://b
 The tool does not download anything. For a different source or changed source bytes,
 audit the new recording, reselect its trim bounds and update its digest first.
 
-From the repo root (the documented Linux CLI):
+### First listen, from a fresh checkout
+
+From the repo root on Linux, install the tool. Downloading the single original
+CC0 recording is explicit; the Studio itself makes no external calls.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+pip install .
+curl --fail --location 'https://bigsoundbank.com/UPLOAD/bwf-en/0510.wav' \
+  --output examples/gravel/gravel-recipe/sardin-gravel-0510.wav
+printf '%s  %s\n' 346f52d1529a960a849d480aba5de9fb0819936aeb85238c58cdb90a504bdbb8 \
+  examples/gravel/gravel-recipe/sardin-gravel-0510.wav | sha256sum --check
+sfx-forge studio-serve --root examples/gravel --library request-library
+```
+
+Open the local address printed in the terminal. Choose **Try gravel footsteps**.
+If there is no recording yet, the desk names the file you need; return here,
+check its hash and try again. You can also use the installed command line:
 
 ```sh
 sfx-forge studio "footsteps on gravel" --root examples/gravel --library request-library --json
 sfx-forge studio "footsteps on gravel" --root examples/gravel --library request-library --folder gravel-takes --json
 ```
 
-The first invocation only plans and reports the stated walking default. The
+The first invocation only plans; it reports the walking default without declaring the source file verified. The
 second exports three different recorded contacts with source sample positions
 and rights/provenance fields. It never installs those results in any game.
 Try `"running footsteps on gravel"` or `"footsteps on stone"` against this
@@ -36,10 +54,11 @@ sfx-forge studio-rebuild gravel-walk.zip --source-folder gravel-recipe --folder 
 ```
 
 Keep does not bundle the raw source. To rebuild, retain the original local WAV with
-the same filename and hash. The saved recipe replaces the need for the original
-source recipe file. The rebuild checks the manifest and WAV hashes (including
-renderer and library versions) before writing to a new output folder. It will not
-silently substitute recordings or replace an existing pack.
+the same filename and hash. The saved recipe replaces the need for the original source recipe file.
+Rebuild verifies every saved member byte for byte. It accepts changed dependency
+versions only if the output still matches exactly and records the difference;
+`--strict-toolchain` also requires the original versions. It never substitutes
+recordings or replaces an existing pack.
 
 ### Give the same sound a space
 
@@ -53,8 +72,9 @@ For agents, discover the stable IDs and pass the one you want. No prompt model,
 API, or manual browser clicks:
 
 ```sh
+sfx-forge studio-catalog --library request-library --root examples/gravel --json
 sfx-forge studio-spaces --json
-sfx-forge studio "footsteps on gravel" --library request-library --root examples/gravel \
+sfx-forge studio --action step --material gravel --gait walk --library request-library --root examples/gravel \
   --space stone-corridor --bundle gravel-corridor.zip --json
 sfx-forge studio "footsteps on gravel" --library request-library --root examples/gravel \
   --space vaulted-chamber --bake-space --bundle gravel-vault.zip --json
@@ -84,12 +104,13 @@ Open `review.html` in that output folder to hear the audition or read
 `report.json` from an agent. Matched footsteps use three real takes in rotation.
 Unmatched events stay unfilled and are counted; intentionally quiet events are
 not treated as gaps. Use `--ambience bed.wav` to hear the timeline over a local,
-cue-free mono 44.1 kHz PCM16 bed. The mix is for audition, not a shipped game mix
+cue-free mono 44.1 kHz PCM16 bed. Set `--ambience-credit` to record its source
+and only share a mix if the bed is cleared. The mix is for audition, not a shipped game mix
 or a claim about what a player can hear.
 
 After you decide a cue is right, run the same trace again with
-`--approve gravel-walk --reviewed /tmp/sfx-first-review/report.json --out /tmp/sfx-kept-review`.
-The reviewed report pins the audio and intent you actually heard. Future runs can take its
+`--approve gravel-walk --reviewed /tmp/sfx-first-review/review-receipt.json --out /tmp/sfx-kept-review`.
+The receipt pins the cue bank and intent; approving it does not approve the mix. You can hear all takes on the review page. Future runs can take its
 `--approvals /tmp/sfx-kept-review/approvals.json`. An intact approved set stays
 pinned even if the catalog default changes. Changed, new and missing material
 stays visible; existing approvals are not replaced unless you explicitly

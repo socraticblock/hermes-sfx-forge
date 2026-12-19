@@ -376,3 +376,76 @@ def test_unknown_surface_and_bad_events_do_not_guess(tmp_path):
     _put(trace, doc)
     with pytest.raises(RequestRejected, match="conflicting"):
         run_events(trace, **cfg)
+
+
+def test_first_run_missing_source_is_actionable_for_human_and_agent(desk, capsys):
+    _recordings(desk.root)
+    (desk.root / "source/test.wav").unlink()
+    result = json.loads(_post(desk)[2])
+    assert result["availability"] == "not-checked"
+    result = json.loads(_post(desk, render=True)[2])
+    assert (result["status"], result["availability"], result["missing_source"]) == (
+        "unavailable", "missing-source", "test.wav")
+    assert str(desk.root) not in result["reason"]
+    assert "test.wav" in result["reason"] and "bundle_url" not in result
+    assert main(["studio", "--action", "step", "--material", "gravel", "--gait", "walk",
+                 "--library", "library", "--root", str(desk.root),
+                 "--bundle", str(desk.root / "unavailable.zip"), "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["missing_source"] == "test.wav"
+
+
+def test_agent_catalog_and_request_suggestion(desk, capsys):
+    _recordings(desk.root)
+    args = ["--library", "library", "--root", str(desk.root), "--json"]
+    assert main(["studio-catalog", *args]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["sets"][0]["material"] == "gravel" and result["sets"][0]["availability"] == "not-checked"
+    assert main(["studio", "--action", "step", "--material", "gravel", "--gait", "walk", *args]) == 0
+    exact = json.loads(capsys.readouterr().out)
+    assert exact["selected"]["id"] == "gravel-walk"
+    assert main(["studio", "boots crunching on loose gravel", *args]) == 3
+    flexible = json.loads(capsys.readouterr().out)
+    assert flexible["intent"]["suggested_request"]["drops_unverified_details"]
+    assert flexible["selected"] is None
+
+
+def test_approval_receipt_handles_large_review_and_all_takes(tmp_path):
+    _recordings(tmp_path)
+    catalog = tmp_path / "library/manifest.json"
+    original = json.loads(catalog.read_text())
+    original["sets"][0]["reason"] = "ქართველი " * 20
+    _put(catalog, original)
+    events = [{"at_ms": i * 100, "cue": f"walk-{i % 16:02d}", "action": "step",
+               "material": "gravel", "gait": "walk"} for i in range(128)]
+    events[-1].update(cue="walk-00")
+    trace = _put(tmp_path / "big.json", {"format": TRACE, "duration_ms": 14000, "events": events})
+    options = {"root": tmp_path, "library": "library"}
+    review, kept = tmp_path / "review", tmp_path / "kept"
+    report = run_events(trace, **options, output=review)
+    assert len(report["cues"]) == 16 and len(report["playback"]["assignments"]) == 128
+    assert (review / "review-receipt.json").stat().st_size < 10000
+    assert (review / "takes/walk-00/take-0.wav").exists()
+    follow = run_events(trace, **options, output=kept, approve=["walk-00"], reviewed=review / "review-receipt.json")
+    approved = next(x for x in follow["cues"] if x["cue"] == "walk-00")
+    assert approved["status"] == "approved" and approved["change"] == "explicitly-approved"
+    assert "does not approve the overall mix" in approved["reason"]
+    assert "Listen at 0:00.000" in (review / "review.html").read_text()
+
+
+def test_review_keeps_gap_times_and_notes_ambience_provenance(tmp_path):
+    _recordings(tmp_path)
+    trace = _trace(tmp_path, steps=1)
+    bed = tmp_path / "context.wav"
+    wavfile.write(bed, 44100, np.zeros(44100, dtype=np.int16))
+    review = tmp_path / "bed-audition"
+    report = run_events(trace, root=tmp_path, library="library", ambience=bed, ambience_credit="Local test bed",
+                        output=review)
+    gap = next(x for x in report["changes"] if x["cue"] == "land")
+    assert gap["events"] == [{"at_ms": 3800, "priority": "important"}]
+    candidate = next(x for x in report["cues"] if x["cue"] == "floor-walk")
+    assert len(candidate["auditioned_takes"]) == 1 and len(candidate["bank_files"]) == 3
+    assert report["playback"]["ambience"] == {"sha256": hashlib.sha256(bed.read_bytes()).hexdigest(),
+                                              "credit": "Local test bed", "license_verified": False}
+    html = (review / "review.html").read_text()
+    assert "Listen at 0:03.800" in html and "Hear all 3 takes (1 in timeline)" in html
+    assert "Context bed: Local test bed" in html

@@ -77,4 +77,26 @@ def interpret_request(text: str) -> dict:
         reasons.append("Unrecognized or unsupported words: " + ", ".join(unknown) + ".")
     if not reasons:
         result["status"] = "understood"
+    elif len(surfaces) == 1 and (result["action"] == "step" or set(words) & {"boot", "boots", "shoe", "shoes"}):
+        surface = next(iter(surfaces))
+        pace = {"walk": "Walking ", "run": "Running "}.get(next(iter(gaits), None), "") if len(gaits) <= 1 else ""
+        if len(gaits) <= 1 and not counts:
+            result["suggested_request"] = {"description": f"{pace}footsteps on {surface}",
+                                           "drops_unverified_details": True}
+    return result
+
+
+
+def structured_intent(action, material, gait=None):
+    """Identify an exact request without natural-language tokenization."""
+    result = {"status": "needs-clarification", "action": action, "material": material,
+              "gait": gait, "reasons": []}
+    if action != "step":
+        result["reasons"].append("This catalog currently understands action 'step'.")
+    if not isinstance(material, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", material):
+        result["reasons"].append("Use the exact material ID from studio-catalog.")
+    if gait not in (None, "walk", "run"):
+        result["reasons"].append("Specify walk or run, or omit gait to use the curated default.")
+    if not result["reasons"]:
+        result["status"] = "understood"
     return result

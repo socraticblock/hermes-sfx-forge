@@ -17,6 +17,8 @@ from .studio_space import baked_takes, room_impulse, space_names
 TRACE = "sfx-studio-event-trace-v1"
 REPORT = "sfx-studio-event-report-v1"
 APPROVALS = "sfx-studio-event-approvals-v1"
+REVIEW = "sfx-studio-review-receipt-v1"
+MAX_REVIEW_BYTES = 4 * 1024 * 1024
 MAX_JSON = 96 * 1024
 MAX_AMBIENCE = 4 * 1024 * 1024
 _HASH = re.compile(r"[a-f0-9]{64}")
@@ -29,9 +31,9 @@ def _read(path, limit):
     return data
 
 
-def _data(path):
+def _data(path, limit=MAX_JSON):
     try:
-        return json.loads(_read(path, MAX_JSON), object_pairs_hook=_unique_keys)
+        return json.loads(_read(path, limit), object_pairs_hook=_unique_keys)
     except (ValueError, RecursionError) as exc:
         raise RequestRejected("invalid event or approval JSON") from exc
 
@@ -133,29 +135,47 @@ def _resolve(spec, previous, index, workspace, cache):
 
 
 def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewed=None,
-               ambience=None, output=None):
+               ambience=None, ambience_credit=None, output=None):
     """Preview a trace; only explicitly approved IDs enter the saved decision file."""
     label, duration, events, specs = _load_trace(trace)
+    if ambience_credit is not None:
+        _require(ambience is not None and isinstance(ambience_credit, str)
+                 and 1 <= len(ambience_credit.strip()) <= 500
+                 and not any(ord(c) < 32 for c in ambience_credit), "valid ambience credit requires --ambience")
+        ambience_credit = ambience_credit.strip()
     decisions = _load_approvals(approvals)
     review_tokens = {}
     if approve:
         _require(output is not None and reviewed is not None,
                  "explicit approvals require a new --out directory and the --reviewed report")
-        review = _data(reviewed)
-        _require(isinstance(review, dict) and review.get("format") == REPORT
-                 and isinstance(review.get("cues"), list) and len(review["cues"]) <= 16
-                 and isinstance(review.get("playback"), dict), "expected a saved audition report")
-        for item in review["cues"]:
-            _require(isinstance(item, dict), "invalid reviewed cue")
-            name = validate_name(item.get("cue"))
-            _require(name not in review_tokens, "duplicate cue in reviewed report")
-            review_tokens[name] = item.get("approval_token")
+        review = _data(reviewed, MAX_REVIEW_BYTES)
+        _require(isinstance(review, dict), "expected a saved audition receipt or report")
+        if review.get("format") == REVIEW:
+            _require(_fields(review, ("format", "preview_sha256", "cues"))
+                     and isinstance(review["preview_sha256"], str)
+                     and _HASH.fullmatch(review["preview_sha256"])
+                     and isinstance(review["cues"], dict) and len(review["cues"]) <= 16,
+                     "invalid audition receipt")
+            review_tokens = {validate_name(name): token for name, token in review["cues"].items()}
+        else:
+            # v1 reports from earlier versions still work, even if past the trace size limit.
+            _require(review.get("format") == REPORT and isinstance(review.get("cues"), list)
+                     and len(review["cues"]) <= 16 and isinstance(review.get("playback"), dict),
+                     "expected a saved audition receipt or report")
+            for item in review["cues"]:
+                _require(isinstance(item, dict), "invalid reviewed cue")
+                name = validate_name(item.get("cue"))
+                _require(name not in review_tokens, "duplicate cue in reviewed report")
+                review_tokens[name] = item.get("approval_token")
         _require(len(approve) == len(set(approve)) and set(approve) <= set(specs),
                  "approve each cue ID at most once and only if it appears in the trace")
     workspace = workspace_root(root)
     index = _load_index(workspace, library)
     cache, rows, matches = {}, {}, {}
     counts = Counter(cue for _, cue, _ in events)
+    positions = {k: [] for k in specs}
+    for timestamp, cue, priority in events:
+        positions[cue].append({"at_ms": timestamp, "priority": priority})
     important = Counter(cue for _, cue, priority in events if priority == "important")
     for cue, spec in specs.items():
         intent_hash = _digest(spec)
@@ -177,9 +197,12 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
                      f"cue changed since the audition: {cue}; review a fresh export")
             decisions[cue] = candidate
             change = "explicitly-approved"
+            status = "approved"
+            reason = "Cue bank approved. This does not approve the overall mix."
         rows[cue] = {"cue": cue, "status": status, "change": change, "event_count": counts[cue],
                      "priority": "important" if cue in important else "normal", "reason": reason,
-                     "intent": spec, "match": match[0] if match else None, "approval_token": candidate}
+                     "intent": spec, "match": match[0] if match else None, "approval_token": candidate,
+                     "events": positions[cue]}
     _require(len(decisions) <= 200, "approval file would exceed 200 cues")
     gaps = {"unknown-material", "no-match", "needs-clarification", "unavailable"}
     coverage = {
@@ -196,7 +219,8 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
     sorted_rows = sorted(rows.values(), key=lambda d: (d["priority"] != "important", d["cue"]))
     report = {"format": REPORT, "coverage": coverage, "label": label, "duration_ms": duration, "event_count": len(events),
               "cues": sorted_rows,
-              "changes": [d for d in sorted_rows if d["change"] not in ("unchanged", "excluded")],
+              "changes": [{k: d[k] for k in ("cue", "status", "change", "priority", "event_count", "reason", "events")}
+                          for d in sorted_rows if d["change"] not in ("unchanged", "excluded")],
               "absent_approvals": sorted(set(decisions) - set(rows)), "playback": None}
     if output is None:
         _require(ambience is None, "--ambience requires --out")
@@ -211,12 +235,30 @@ def run_events(trace, *, library, root=None, approvals=None, approve=(), reviewe
             placement.append((at, bank[i]))
             assignments.append({"at_ms": at, "cue": cue, "take": rows[cue]["match"]["takes"][i]["file"]})
             take_index[cue] += 1
-    wav, stats = render_event_preview(duration, placement, ambience=_read(ambience, MAX_AMBIENCE) if ambience else None)
-    report["playback"] = {"file": "preview.wav", "sha256": hashlib.sha256(wav).hexdigest(), "stats": stats,
-                          "assignments": assignments}
+    bed = _read(ambience, MAX_AMBIENCE) if ambience else None
+    wav, stats = render_event_preview(duration, placement, ambience=bed)
+    preview_hash = hashlib.sha256(wav).hexdigest()
+    report["playback"] = {"file": "preview.wav", "sha256": preview_hash, "stats": stats,
+                          "assignments": assignments,
+                          "ambience": {"sha256": hashlib.sha256(bed).hexdigest(),
+                                       "credit": ambience_credit, "license_verified": False}
+                                      if bed is not None else None}
+    heard = {cue: set() for cue in matches}
+    for event in assignments:
+        heard[event["cue"]].add(event["take"])
+    for cue in matches:
+        rows[cue]["auditioned_takes"] = sorted(heard[cue])
+        rows[cue]["bank_files"] = [f"takes/{cue}/{take['file']}" for take in rows[cue]["match"]["takes"]]
     output = Path(output)
     output.mkdir(exist_ok=False)
     (output / "preview.wav").write_bytes(wav)
+    for cue, bank in matches.items():
+        dst = output / "takes" / cue
+        dst.mkdir(parents=True)
+        for item, data in zip(rows[cue]["match"]["takes"], bank):
+            (dst / item["file"]).write_bytes(data)
+    _save(output / "review-receipt.json", {"format": REVIEW, "preview_sha256": preview_hash,
+                                           "cues": {k: rows[k]["approval_token"] for k in matches}})
     (output / "review.html").write_text(_review_html(report), encoding="utf-8")
     _save(output / "approvals.json", {"format": APPROVALS, "cues": decisions})
     # Report written last as the completion marker.
@@ -234,8 +276,22 @@ def _review_html(report):
     for e in report["cues"]:
         if e["change"] in ("unchanged", "excluded"):
             continue
+        buttons = []
+        for stamp in e["events"]:
+            at = stamp["at_ms"]
+            seconds, millis = divmod(at, 1000)
+            minutes, seconds = divmod(seconds, 60)
+            buttons.append(f'<button type="button" data-at="{at}">Listen at {minutes}:{seconds:02d}.{millis:03d}</button>')
+        bank = ""
+        if e.get("bank_files"):
+            count = len(e["auditioned_takes"])
+            banks = "".join(f'<p>Take {i} <audio controls preload="none" src="{escape(file)}"></audio></p>'
+                            for i, file in enumerate(e["bank_files"], 1))
+            bank = (f'<details><summary>Hear all {len(e["bank_files"])} takes '
+                    f'({count} in timeline)</summary>{banks}</details>')
         entries.append(f"<li><strong>{escape(e['cue'])}</strong> · {escape(e['status'])} · "
-                       f"{e['event_count']} event(s)<br>{escape(e['reason'])}</li>")
+                       f"{e['event_count']} event(s)<br>{escape(e['reason'])}<br>"
+                       + " ".join(buttons) + bank + "</li>")
     listing = "".join(entries) or "<li>No changes from the saved approvals.</li>"
     coverage = report["coverage"]
     summary = (f"{coverage['auditionable_events']} matched · "
@@ -246,13 +302,31 @@ def _review_html(report):
                     for x in coverage["take_reuse"])
     if reuse:
         reuse = "<h2>Take reuse</h2><ul>" + reuse + "</ul>"
+    bed = report["playback"]["ambience"]
+    context = (f'<p>Context bed: {escape(bed["credit"] or "uncredited local recording")}. '
+               'Confirm you can share the bed before distributing the mix.</p>') if bed else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{label}</title>
 <style>body{{max-width:40em;margin:2em auto;padding:0 1em;background:#19201f;color:#edf2eb;
-font:1.05em/1.5 system-ui}}audio{{width:100%;margin:1em 0}}li{{margin:.7em 0}}a{{color:#ade1c7}}</style>
+font:1.05em/1.5 system-ui}}audio{{width:100%;margin:.5em 0}}li{{margin:.7em 0}}a{{color:#ade1c7}}
+button{{min-height:44px;padding:.3em .65em;margin:.25em .15em 0 0;background:#2f413a;color:#fff;border:1px solid #8bac9e;border-radius:.4em}}
+button:focus-visible,summary:focus-visible{{outline:2px solid #e7d095;outline-offset:2px}}
+</style>
 </head><body><h1>{label}</h1><p>{summary}</p>
-<audio controls preload="metadata" src="preview.wav"></audio>
+<audio id="timeline" controls preload="metadata" src="preview.wav"></audio>{context}
 <h2>Cues to check</h2><ul>{listing}</ul>{reuse}
 <p>Listen for timing and clarity. Unmatched cues are not substituted. This does not change the game.</p>
-<p><a href="report.json">Full report and credits</a> · <a href="approvals.json">Saved decisions</a></p>
+<p><a href="report.json">Full report and credits</a> · <a href="review-receipt.json">Review receipt</a> · <a href="approvals.json">Saved decisions</a></p>
+<script>
+const timeline=document.getElementById("timeline");
+for(const button of document.querySelectorAll("[data-at]")){{
+  button.addEventListener("click",()=>{{
+    const seek=()=>{{timeline.currentTime=Math.max(0,Number(button.dataset.at)/1000-.35);timeline.play().catch(()=>{{}});}};
+    if(timeline.readyState>0)seek();else timeline.addEventListener("loadedmetadata",seek,{{once:true}});
+  }});
+}}
+for(const player of document.querySelectorAll("audio")){{
+  player.addEventListener("play",()=>{{for(const other of document.querySelectorAll("audio"))if(other!==player)other.pause();}});
+}}
+</script>
 </body></html>"""

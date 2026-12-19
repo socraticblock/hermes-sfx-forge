@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 
 from .core import RequestRejected
-from .foley import _object, _read, _require, _text, _unique_keys, render_foley
-from .paths import open_pack, validate_name, workspace_root
+from .foley import _object, _read, _require, _text, _unique_keys, prepare_foley, write_foley
+from .paths import PathRejected, open_pack, validate_name, workspace_root
 from .request_intent import interpret_request
 
 INDEX_FORMAT = "recorded-foley-request-library-v1"
@@ -38,13 +39,14 @@ def _load_index(root, library):
     return sets
 
 
-def handle_request(text, *, library, root=None, folder=None, audition=False):
+def handle_request(text, *, library, root=None, folder=None, audition=False, intent=None):
     """Plan without an output folder, or render one exact curated set."""
     validate_name(library)
     if folder is not None:
         validate_name(folder)
         _require(folder != library, "output folder must not be the library index")
-    intent = interpret_request(text)
+    if intent is None:
+        intent = interpret_request(text)
     result = {"format": RESULT_FORMAT, "status": intent["status"], "intent": intent,
               "assumptions": [], "reason": None, "selected": None}
     if intent["status"] != "understood":
@@ -72,12 +74,29 @@ def handle_request(text, *, library, root=None, folder=None, audition=False):
         result["assumptions"].append(f"No pace was specified; selected the curated {selected['gait']} set.")
     result.update(status="planned", selected=selected,
                   reason="Exact action and material match; using one credited recording for three separate contacts.")
-    if audition:
-        from .foley import prepare_foley
+    result["availability"] = "not-checked"
+    if not audition and folder is None:
+        result["reason"] = "Exact catalog match; local audio has not been checked."
+        return result
+    _require(folder != selected["folder"], "output folder must not be the source recipe")
+    try:
         prepared = prepare_foley(selected["folder"], root=workspace, curated_event=selected["id"])
+    except PathRejected as exc:
+        cause = exc.__cause__
+        filename = getattr(cause, "filename", None)
+        if isinstance(cause, FileNotFoundError) and isinstance(filename, str) and re.fullmatch(
+            r"[a-z0-9][a-z0-9_-]{0,39}\.wav", filename
+        ):
+            result.update(status="unavailable", availability="missing-source",
+                          missing_source=filename,
+                          reason=f"Missing {filename}. Put the original WAV in the {selected['folder']} folder "
+                                 "inside your Studio root. See the gravel walkthrough in the README.")
+            return result
+        raise
+    result["availability"] = "verified"
+    if audition:
         result.update(status="rendered", manifest=prepared[1], _prepared=prepared)
-    elif folder is not None:
-        _require(folder != selected["folder"], "output folder must not be the source recipe")
-        manifest = render_foley(selected["folder"], folder, root=workspace, curated_event=selected["id"])
+    else:
+        manifest = write_foley(prepared, folder, root=workspace)
         result.update(status="rendered", folder=folder, manifest=manifest)
     return result

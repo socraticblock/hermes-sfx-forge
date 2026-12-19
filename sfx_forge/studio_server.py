@@ -79,6 +79,10 @@ class _StudioServer(HTTPServer):
                     or hashlib.sha256(data).hexdigest() != digest):
                 raise RequestRejected("preview bytes did not verify")
             preview[ident] = data
+        # Fingerprint the verified recipe and manifest before adding ephemeral URLs.
+        result["preview_fingerprint"] = hashlib.sha256(
+            prepared[0] + json.dumps(prepared[1], sort_keys=True, ensure_ascii=True).encode("ascii")
+        ).hexdigest()
         result["manifest"] = {**result["manifest"], "takes": [dict(take) for take in takes]}
         for take in result["manifest"]["takes"]:
             take["preview_url"] = f"/audio/{opaque}/{take['id']}.wav"

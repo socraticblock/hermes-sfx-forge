@@ -14,6 +14,7 @@ from .studio_space import space_extras
 
 MAX_BUNDLE = 4 * 1024 * 1024
 MAX_MANIFEST = 64 * 1024
+DEPENDENCIES = ("numpy", "scipy")
 
 
 def _json_bytes(obj):
@@ -47,7 +48,9 @@ def bundle_bytes(prepared, *, space="dry", bake=False):
     return output.getvalue()
 
 
-def rebuild_bundle(path, source_folder, folder, *, root=None):
+def rebuild_bundle(path, source_folder, folder, *, root=None, strict_toolchain=False):
+    """Restore exact archive contents; permit differing dependency versions only if bytes match."""
+    _require(type(strict_toolchain) is bool, "strict_toolchain must be a boolean")
     _require(validate_name(source_folder) != validate_name(folder),
              "source and output folders must differ")
     with open(path, "rb") as source:
@@ -73,11 +76,23 @@ def rebuild_bundle(path, source_folder, folder, *, root=None):
     _require(isinstance(expected, dict) and expected.get("recipe_sha256") == hashlib.sha256(recipe).hexdigest(),
              "saved recipe does not match its manifest")
     prepared = prepare_foley(source_folder, root=root, raw_recipe=recipe)
-    _require(prepared[1] == expected,
+    recipe_bytes, current_manifest, audio = prepared
+    archived_versions = {key: expected.get(key) for key in DEPENDENCIES}
+    _require(all(isinstance(version, str) and 0 < len(version) <= 128
+                 and version == version.strip() and version.isascii() and version.isprintable()
+                 for version in archived_versions.values()), "invalid archived dependency versions")
+    current_versions = {key: current_manifest[key] for key in DEPENDENCIES}
+    toolchain_changed = archived_versions != current_versions
+    _require(not (strict_toolchain and toolchain_changed),
+             "archived NumPy/SciPy versions differ from the current toolchain")
+    # Reconstruct the canonical archived manifest. Only the dependency labels
+    # can differ; renderer, source data, QA and take hashes must still agree.
+    archived_manifest = {**current_manifest, **archived_versions}
+    _require(archived_manifest == expected,
              "rebuild does not match the saved manifest; check source recordings and renderer versions")
     space = settings["id"] if settings else "dry"
     bake = bool(settings and settings["mode"] == "baked")
-    expected_entries = _bundle_entries(prepared, space=space, bake=bake)
+    expected_entries = _bundle_entries((recipe_bytes, archived_manifest, audio), space=space, bake=bake)
     _require(set(names) == set(expected_entries), "studio ZIP is missing or adds files")
     try:
         with ZipFile(io.BytesIO(data)) as archive:
@@ -89,4 +104,9 @@ def rebuild_bundle(path, source_folder, folder, *, root=None):
         raise RequestRejected("corrupt or unsupported studio ZIP") from exc
     room_files = {name: value for name, value in expected_entries.items()
                   if name in ("space.json", "space-ir.wav") or name.startswith("baked/")}
+    if toolchain_changed:
+        current_manifest = {**current_manifest, "rebuild_toolchain": {
+            "archived": archived_versions, "current": current_versions,
+        }}
+        prepared = (recipe_bytes, current_manifest, audio)
     return write_foley(prepared, folder, root=root, room_files=room_files)
