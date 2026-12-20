@@ -2,11 +2,20 @@
   "schema": "game-audio-source-directory-v1",
   "checked_on": "2026-12-20",
   "policy": {
-    "assets_bundled": false,
     "automatic_fetch": false,
     "foley_intake_license": "CC0-1.0",
     "license_must_be_verified_on_original": true,
-    "shortlist": "distinct fit-qualified options; no fixed count"
+    "shortlist": "distinct fit-qualified options; no fixed count",
+    "bundled_reference_previews": {
+      "source_id": "kenney-interface",
+      "filenames": [
+        "click_001.wav",
+        "click_002.wav",
+        "click_003.wav"
+      ],
+      "scope": "three original dry reference WAVs only; no optional archive or other members"
+    },
+    "optional_packs_bundled": false
   },
   "sources": [
     {

@@ -76,6 +76,13 @@ a:not(.button){color:var(--accent)}
 <div class="tags" id="tags" aria-label="Matched sound"></div><ul id="details" hidden></ul>
 <details id="sources" hidden><summary>Takes &amp; recording credits</summary><ul id="take-list"></ul><ul id="source-list"></ul></details>
 </section>
+<section aria-labelledby="shortlist-title">
+<p class="eyebrow">Source shelf · dry auditions</p><h2 id="shortlist-title">Interface clicks</h2>
+<p>Compare three CC0 clicks from <a href="https://kenney.nl/assets/interface-sounds" target="_blank" rel="noopener noreferrer">Kenney’s Interface Sounds</a>. Play them individually, then download only the WAV you want. No pack download or game changes.</p>
+<ul id="shortlist-items" aria-label="Interface click sounds"></ul>
+<p id="shortlist-status" class="status" role="status"></p>
+<button type="button" id="shortlist-retry" class="secondary" hidden>Retry loading clicks</button>
+</section>
 </main>
 <script>
 "use strict";
@@ -227,6 +234,7 @@ function preloadRooms(item){
 }
 async function listen(ready){
   if(!preview||play)return;
+  if(shelfPlayback){stopShelf();status("shortlist-status","Click preview stopped.");}
   const item=preview, job={item,nodes:[],rooms:new Map(),bus:null,fadeEnd:0,frame:0};play=job;
   controls();status("preview-status","Loading the preview…");
   try{
@@ -382,4 +390,59 @@ for(const choice of spaceChoices)choice.addEventListener("change",()=>{
 });
 $("description").addEventListener("input",()=>{discard();status("main-status","Preview the updated request.");});
 for(const b of examples)b.addEventListener("click",()=>{if(!busy){$("description").value=b.dataset.description;void submit();}});
+// This shelf is a separate dry audition, not a fallback for unmatched requests.
+let shelfPlayback=null;
+function stopShelf(){
+  if(!shelfPlayback)return;
+  const {player}=shelfPlayback;
+  shelfPlayback=null;
+  player.pause();
+  player.removeAttribute("src");
+  player.load();
+}
+function playShelf(item){
+  stopShelf();
+  if(play){halt();status("preview-status","Preview stopped.");}
+  const player=new Audio();
+  shelfPlayback={player};
+  const finish=(message,bad=false)=>{
+    if(shelfPlayback?.player!==player)return;
+    stopShelf();status("shortlist-status",message,bad);
+  };
+  player.addEventListener("ended",()=>finish("Played "+item.label+"."),{once:true});
+  player.addEventListener("error",()=>finish("Couldn’t play "+item.label+". Tap Play to retry.",true),{once:true});
+  player.src=item.audio_url;
+  status("shortlist-status","Playing "+item.label+"…");
+  player.play().catch(()=>finish("Couldn’t play "+item.label+". Tap Play to retry.",true));
+}
+async function showShortlist(){
+  const list=$("shortlist-items"),retry=$("shortlist-retry");
+  retry.hidden=true;
+  list.replaceChildren();
+  status("shortlist-status","Loading click choices…");
+  try{
+    const response=await fetch("/api/source-shortlist",{headers:{"X-Studio-Token":token}});
+    if(!response.ok)throw Error();
+    const {items}=await response.json();
+    if(!Array.isArray(items))throw Error();
+    const seen=new Set(),rows=document.createDocumentFragment();
+    for(const item of items){
+      if(!item||typeof item.label!=="string"||!item.label.trim()||typeof item.audio_url!=="string"||
+          !/^\/source-previews\/click-00[123]\.wav$/.test(item.audio_url)||seen.has(item.audio_url))throw Error();
+      seen.add(item.audio_url);
+      const row=document.createElement("li"),button=document.createElement("button"),link=document.createElement("a");
+      row.className="actions";
+      button.type="button";button.className="secondary";button.textContent="Play "+item.label;
+      button.addEventListener("click",()=>playShelf(item));
+      link.className="button secondary";link.href=item.audio_url;link.download=item.audio_url.split("/").pop();
+      link.textContent="Download WAV";link.setAttribute("aria-label","Download "+item.label+" WAV");
+      row.append(button,link);rows.append(row);
+    }
+    list.append(rows);
+    status("shortlist-status",seen.size?"Choose a clip to listen.":"No verified clicks are available.");
+  }catch(_){status("shortlist-status","Couldn’t load the click shortlist.",true);retry.hidden=false;}
+}
+$("shortlist-retry").addEventListener("click",showShortlist);
+void showShortlist();
 </script></body></html>
+

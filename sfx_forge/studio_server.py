@@ -27,6 +27,39 @@ _BYTE_RANGE = re.compile(r"bytes=([0-9]{0,10})-([0-9]{0,10})")
 _HEX_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
+# Three fixed, unmodified Kenney Interface Sounds; provenance and upstream revision
+# are documented under kenney-interface in the repository's sound-sources.json.
+# Keys are trusted local resource stems, not user-provided filenames.
+_KENNEY_CLICKS = {
+    "click-001": ("ea67c9d78750e5a356bf53ef8c2063b52cc3ccdae6ae8afeec87f97f79ae692d", 0.1146),
+    "click-002": ("3ebdb096e13b11d2ff1383e035847acb6a70e159edfb06bc94d59cbe40b1b713", 0.0116),
+    "click-003": ("b035afe3fe08b0fd3517c612bdfd362799bffe762d2cbf8f09e6a50322067358", 0.0189),
+}
+_SOURCE_PATHS = {f"/source-previews/{key}.wav": key for key in _KENNEY_CLICKS}
+
+
+def _source_preview(key):
+    digest, _ = _KENNEY_CLICKS[key]
+    data = files("sfx_forge").joinpath("source_previews", key.replace("-", "_") + ".wav").read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("Packaged preview does not match the indexed source.")
+    return data
+
+
+def _source_shortlist():
+    items = []
+    for url, key in _SOURCE_PATHS.items():
+        try:
+            _source_preview(key)
+        except (OSError, ValueError):
+            continue  # A missing or altered resource is never advertised as playable.
+        items.append({"id": key, "label": key.replace("-", " ").capitalize(),
+                      "source_url": "https://kenney.nl/assets/interface-sounds",
+                      "creator": "Kenney", "license": "CC0-1.0",
+                      "seconds": _KENNEY_CLICKS[key][1], "audio_url": url})
+    return {"items": items}
+
+
 def _desk_html():
     return files("sfx_forge").joinpath("request_desk.html").read_text(encoding="utf-8")
 
@@ -150,6 +183,21 @@ class _StudioHandler(BaseHTTPRequestHandler):
         if self.path == "/":
             self._send(200, self.server.html, "text/html; charset=utf-8")
             return
+        if self.path == "/api/source-shortlist":
+            if not self._exact("X-Studio-Token", self.server.token):
+                self._error(403, "Open the local Studio page to browse sources.")
+                return
+            self._json(200, _source_shortlist())
+            return
+        key = _SOURCE_PATHS.get(self.path)
+        if key is not None:
+            try:
+                data = _source_preview(key)
+            except (OSError, ValueError):
+                self._error(404, "Verified source preview is unavailable.")
+                return
+            self._send_wav(data)
+            return
         if self.path == "/api/catalog":
             if not self._exact("X-Studio-Token", self.server.token):
                 self._error(403, "Open the local Studio page to read its catalog.")
@@ -193,6 +241,9 @@ class _StudioHandler(BaseHTTPRequestHandler):
         if data is None:
             self._error(404, "Preview is not available in this session.")
             return
+        self._send_wav(data)
+
+    def _send_wav(self, data):
         ranges = self.headers.get_all("Range", [])
         headers = [("Accept-Ranges", "bytes")]
         if not ranges:

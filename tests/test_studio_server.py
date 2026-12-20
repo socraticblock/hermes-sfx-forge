@@ -647,3 +647,43 @@ def test_browser_catalog_reports_local_presence_and_unsupported_requests(desk):
     status, _, payload = _post(desk, "basic staff cast", True)
     result = json.loads(payload)
     assert status == 200 and result["status"] == "unsupported" and "bundle_url" not in result
+
+
+def test_dry_source_shortlist_matches_verified_upstream_files(desk, tmp_path):
+    from pathlib import Path
+
+    source_index = json.loads((Path(__file__).resolve().parents[1] / "sound-sources.json").read_text())
+    upstream = next(s for s in source_index["sources"] if s["id"] == "kenney-interface")
+    expected = upstream["member_index"]["byte_verified_examples"]
+    api = "/api/source-shortlist"
+    assert _http(desk, "GET", api)[0] == 403
+    status, _, body = _http(desk, "GET", api, headers={"X-Studio-Token": desk.token})
+    assert status == 200
+    items = json.loads(body)["items"]
+    assert [item["id"] for item in items] == ["click-001", "click-002", "click-003"]
+    for item in items:
+        file_name = item["id"].replace("-", "_") + ".wav"
+        record = expected[file_name]
+        assert item["seconds"] == record["seconds"]
+        assert (item["creator"], item["license"], item["source_url"]) == (
+            "Kenney", "CC0-1.0", upstream["browse_url"])
+        url = item["audio_url"]
+        status, headers, wav = _http(desk, "GET", url)
+        assert status == 200 and headers["Content-Type"] == "audio/wav"
+        assert hashlib.sha256(wav).hexdigest() == record["sha256"]
+        partial, _, first = _http(desk, "GET", url, headers={"Range": "bytes=0-11"})
+        assert partial == 206 and first == wav[:12]
+        assert _http(desk, "HEAD", url)[2] == b""
+    assert not any(tmp_path.iterdir())
+
+
+def test_dry_source_shortlist_skips_nonmatching_resource(desk, tmp_path, monkeypatch):
+    damaged = tmp_path / "source_previews"
+    damaged.mkdir()
+    (damaged / "click_001.wav").write_bytes(b"incorrect sample")
+    monkeypatch.setattr(studio_server, "files", lambda package: tmp_path)
+    status, _, body = _http(desk, "GET", "/api/source-shortlist",
+                            headers={"X-Studio-Token": desk.token})
+    assert status == 200 and json.loads(body) == {"items": []}
+    for url in ("/source-previews/click-001.wav", "/source-previews/click-999.wav"):
+        assert _http(desk, "GET", url)[0] == 404

@@ -6,6 +6,8 @@ with any coding agent, or none. It does not change a game on its own.
 
 **Start here:** [Compare a sound and try it in a tiny game](examples/first-run/README.md). For a single request, [try the gravel listening desk](examples/gravel/README.md#first-listen-from-a-fresh-checkout).
 
+**Hear an individual sound:** the local listening desk includes three small CC0 menu-click previews. Play an option, then download only that WAV if you want it. Nothing is installed in a game.
+
 **Need sounds beyond the starter catalog?** See [where to find and audition sounds](SOUND_SOURCES.md) and the [agent-readable source directory](sound-sources.json).
 
 - `studio-serve`: browse your local catalog, request a sound, listen at gameplay pace, and keep its WAVs and recipe.
@@ -27,7 +29,7 @@ deterministic synthetic WAV cues. They are not required for the Studio.
 ## What the synthesis tools are not
 
 - Not a model and not a song generator. There is no ML, no GPU and no network. Synthesis uses NumPy and SciPy for array math, noise filtering and inter-sample peak estimation.
-- The synthesis commands are sample-free; no audio assets ship with either mode.
+- The synthesis commands are sample-free and do not use Studio's small reference previews.
 - Not a loudness meter. Integrated LUFS is deliberately absent: BS.1770 gates in
   400 ms blocks, and most one-shots are shorter than one block, so the measurement
   is undefined for them.

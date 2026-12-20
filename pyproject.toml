@@ -27,7 +27,7 @@ sfx-forge = "sfx_forge.cli:main"
 packages = ["sfx_forge"]
 
 [tool.setuptools.package-data]
-sfx_forge = ["request_desk.html"]
+sfx_forge = ["request_desk.html", "source_previews/*.wav"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
