@@ -655,18 +655,20 @@ def test_dry_source_shortlist_matches_verified_upstream_files(desk, tmp_path):
     source_index = json.loads((Path(__file__).resolve().parents[1] / "sound-sources.json").read_text())
     upstream = next(s for s in source_index["sources"] if s["id"] == "kenney-interface")
     expected = upstream["member_index"]["byte_verified_examples"]
+    library = next(s for s in source_index["sources"] if s["id"] == "bigsoundbank")
+    doors = {r["preview_file"]: r for r in library["example_assets"] if "preview_file" in r}
     api = "/api/source-shortlist"
     assert _http(desk, "GET", api)[0] == 403
     status, _, body = _http(desk, "GET", api, headers={"X-Studio-Token": desk.token})
     assert status == 200
     items = json.loads(body)["items"]
-    assert [item["id"] for item in items] == ["click-001", "click-002", "click-003"]
+    assert [item["id"] for item in items] == ["click-001", "click-002", "click-003", "door-open", "door-close"]
     for item in items:
         file_name = item["id"].replace("-", "_") + ".wav"
-        record = expected[file_name]
+        record = doors[file_name] if file_name in doors else expected[file_name]
         assert item["seconds"] == record["seconds"]
         assert (item["creator"], item["license"], item["source_url"]) == (
-            "Kenney", "CC0-1.0", upstream["browse_url"])
+            record.get("creator", "Kenney"), "CC0-1.0", record.get("source_url", upstream["browse_url"]))
         url = item["audio_url"]
         status, headers, wav = _http(desk, "GET", url)
         assert status == 200 and headers["Content-Type"] == "audio/wav"
@@ -685,5 +687,6 @@ def test_dry_source_shortlist_skips_nonmatching_resource(desk, tmp_path, monkeyp
     status, _, body = _http(desk, "GET", "/api/source-shortlist",
                             headers={"X-Studio-Token": desk.token})
     assert status == 200 and json.loads(body) == {"items": []}
-    for url in ("/source-previews/click-001.wav", "/source-previews/click-999.wav"):
+    for url in ("/source-previews/click-001.wav", "/source-previews/click-999.wav",
+                "/source-previews/door-open.wav"):
         assert _http(desk, "GET", url)[0] == 404

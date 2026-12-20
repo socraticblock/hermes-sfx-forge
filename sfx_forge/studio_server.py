@@ -27,19 +27,32 @@ _BYTE_RANGE = re.compile(r"bytes=([0-9]{0,10})-([0-9]{0,10})")
 _HEX_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
-# Three fixed, unmodified Kenney Interface Sounds; provenance and upstream revision
-# are documented under kenney-interface in the repository's sound-sources.json.
+# Fixed, unmodified CC0 recordings and effects; see SOUND_SOURCES.md.
 # Keys are trusted local resource stems, not user-provided filenames.
 _KENNEY_CLICKS = {
     "click-001": ("ea67c9d78750e5a356bf53ef8c2063b52cc3ccdae6ae8afeec87f97f79ae692d", 0.1146),
     "click-002": ("3ebdb096e13b11d2ff1383e035847acb6a70e159edfb06bc94d59cbe40b1b713", 0.0116),
     "click-003": ("b035afe3fe08b0fd3517c612bdfd362799bffe762d2cbf8f09e6a50322067358", 0.0189),
 }
-_SOURCE_PATHS = {f"/source-previews/{key}.wav": key for key in _KENNEY_CLICKS}
+_DOORS = {
+    "door-open": ("864dd8c1b216639d334847ceabcd16264e1a6ecacf6cc2353a14d458878eda56", 3.160875,
+                  "Door creak (opening)", "creaking-door-2-s3205.html"),
+    "door-close": ("fa56af8d79f381cff34312e9ef8617384478c258dd7937c5cef6fd67a87049b8", 2.4579375,
+                   "Door creak (closing)", "creaking-door-8-s3211.html"),
+}
+_SOURCE_PATHS = {f"/source-previews/{key}.wav": key for key in (*_KENNEY_CLICKS, *_DOORS)}
+
+
+def _source_metadata(key):
+    if key in _DOORS:
+        digest, seconds, label, page = _DOORS[key]
+        return digest, seconds, label, "Joseph Sardin & Axeline T.", "https://bigsoundbank.com/" + page
+    digest, seconds = _KENNEY_CLICKS[key]
+    return digest, seconds, key.replace("-", " ").capitalize(), "Kenney", "https://kenney.nl/assets/interface-sounds"
 
 
 def _source_preview(key):
-    digest, _ = _KENNEY_CLICKS[key]
+    digest, *_ = _source_metadata(key)
     data = files("sfx_forge").joinpath("source_previews", key.replace("-", "_") + ".wav").read_bytes()
     if hashlib.sha256(data).hexdigest() != digest:
         raise ValueError("Packaged preview does not match the indexed source.")
@@ -53,10 +66,10 @@ def _source_shortlist():
             _source_preview(key)
         except (OSError, ValueError):
             continue  # A missing or altered resource is never advertised as playable.
-        items.append({"id": key, "label": key.replace("-", " ").capitalize(),
-                      "source_url": "https://kenney.nl/assets/interface-sounds",
-                      "creator": "Kenney", "license": "CC0-1.0",
-                      "seconds": _KENNEY_CLICKS[key][1], "audio_url": url})
+        _, seconds, label, creator, source_url = _source_metadata(key)
+        items.append({"id": key, "label": label, "source_url": source_url,
+                      "creator": creator, "license": "CC0-1.0",
+                      "seconds": seconds, "audio_url": url})
     return {"items": items}
 
 

@@ -77,11 +77,11 @@ a:not(.button){color:var(--accent)}
 <details id="sources" hidden><summary>Takes &amp; recording credits</summary><ul id="take-list"></ul><ul id="source-list"></ul></details>
 </section>
 <section aria-labelledby="shortlist-title">
-<p class="eyebrow">Source shelf · dry auditions</p><h2 id="shortlist-title">Interface clicks</h2>
-<p>Compare three CC0 clicks from <a href="https://kenney.nl/assets/interface-sounds" target="_blank" rel="noopener noreferrer">Kenney’s Interface Sounds</a>. Play them individually, then download only the WAV you want. No pack download or game changes.</p>
-<ul id="shortlist-items" aria-label="Interface click sounds"></ul>
+<p class="eyebrow">Source shelf · dry auditions</p><h2 id="shortlist-title">Interface clicks and door creaks</h2>
+<p>Listen to original CC0 sounds, then download only the WAV you want. No pack download or game changes.</p>
+<ul id="shortlist-items" aria-label="Source sounds"></ul>
 <p id="shortlist-status" class="status" role="status"></p>
-<button type="button" id="shortlist-retry" class="secondary" hidden>Retry loading clicks</button>
+<button type="button" id="shortlist-retry" class="secondary" hidden>Retry loading sounds</button>
 </section>
 </main>
 <script>
@@ -234,7 +234,7 @@ function preloadRooms(item){
 }
 async function listen(ready){
   if(!preview||play)return;
-  if(shelfPlayback){stopShelf();status("shortlist-status","Click preview stopped.");}
+  if(shelfPlayback){stopShelf();status("shortlist-status","Source preview stopped.");}
   const item=preview, job={item,nodes:[],rooms:new Map(),bus:null,fadeEnd:0,frame:0};play=job;
   controls();status("preview-status","Loading the preview…");
   try{
@@ -419,7 +419,7 @@ async function showShortlist(){
   const list=$("shortlist-items"),retry=$("shortlist-retry");
   retry.hidden=true;
   list.replaceChildren();
-  status("shortlist-status","Loading click choices…");
+  status("shortlist-status","Loading source sounds…");
   try{
     const response=await fetch("/api/source-shortlist",{headers:{"X-Studio-Token":token}});
     if(!response.ok)throw Error();
@@ -428,7 +428,7 @@ async function showShortlist(){
     const seen=new Set(),rows=document.createDocumentFragment();
     for(const item of items){
       if(!item||typeof item.label!=="string"||!item.label.trim()||typeof item.audio_url!=="string"||
-          !/^\/source-previews\/click-00[123]\.wav$/.test(item.audio_url)||seen.has(item.audio_url))throw Error();
+          !/^\/source-previews\/(?:click-00[123]|door-(?:open|close))\.wav$/.test(item.audio_url)||seen.has(item.audio_url))throw Error();
       seen.add(item.audio_url);
       const row=document.createElement("li"),button=document.createElement("button"),link=document.createElement("a");
       row.className="actions";
@@ -436,11 +436,16 @@ async function showShortlist(){
       button.addEventListener("click",()=>playShelf(item));
       link.className="button secondary";link.href=item.audio_url;link.download=item.audio_url.split("/").pop();
       link.textContent="Download WAV";link.setAttribute("aria-label","Download "+item.label+" WAV");
-      row.append(button,link);rows.append(row);
+      const credit=document.createElement("a"),source=new URL(item.source_url);
+      if(source.protocol!=="https:"||!["kenney.nl","bigsoundbank.com"].includes(source.hostname)||
+          typeof item.creator!=="string"||item.license!=="CC0-1.0")throw Error();
+      credit.href=source.href;credit.target="_blank";credit.rel="noopener noreferrer";
+      credit.textContent=item.creator+" · CC0";
+      row.append(button,link,credit);rows.append(row);
     }
     list.append(rows);
-    status("shortlist-status",seen.size?"Choose a clip to listen.":"No verified clicks are available.");
-  }catch(_){status("shortlist-status","Couldn’t load the click shortlist.",true);retry.hidden=false;}
+    status("shortlist-status",seen.size?"Choose a clip to listen.":"No verified source sounds are available.");
+  }catch(_){status("shortlist-status","Couldn’t load the source shortlist.",true);retry.hidden=false;}
 }
 $("shortlist-retry").addEventListener("click",showShortlist);
 void showShortlist();

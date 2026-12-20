@@ -57,6 +57,28 @@
           "creator": "Joseph Sardin",
           "source_url": "https://bigsoundbank.com/grinding-metal-gate-s0683.html",
           "policy": "CC0; outdoor friction, candidate ingredient"
+        },
+        {
+          "id": "3205",
+          "title": "Creaking Door #2",
+          "creator": "Joseph Sardin & Axeline T.",
+          "source_url": "https://bigsoundbank.com/creaking-door-2-s3205.html",
+          "policy": "CC0-1.0; exact original WAV included in the dry shortlist",
+          "direct_wav": "https://bigsoundbank.com/UPLOAD/bwf-en/3205.wav",
+          "preview_file": "door_open.wav",
+          "seconds": 3.160875,
+          "sha256": "864dd8c1b216639d334847ceabcd16264e1a6ecacf6cc2353a14d458878eda56"
+        },
+        {
+          "id": "3211",
+          "title": "Creaking Door #8",
+          "creator": "Joseph Sardin & Axeline T.",
+          "source_url": "https://bigsoundbank.com/creaking-door-8-s3211.html",
+          "policy": "CC0-1.0; exact original WAV included in the dry shortlist",
+          "direct_wav": "https://bigsoundbank.com/UPLOAD/bwf-en/3211.wav",
+          "preview_file": "door_close.wav",
+          "seconds": 2.4579375,
+          "sha256": "fa56af8d79f381cff34312e9ef8617384478c258dd7937c5cef6fd67a87049b8"
         }
       ]
     },
