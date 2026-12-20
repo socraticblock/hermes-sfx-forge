@@ -1,0 +1,415 @@
+{
+  "schema": "game-audio-source-directory-v1",
+  "checked_on": "2026-12-20",
+  "policy": {
+    "assets_bundled": false,
+    "automatic_fetch": false,
+    "foley_intake_license": "CC0-1.0",
+    "license_must_be_verified_on_original": true,
+    "shortlist": "distinct fit-qualified options; no fixed count"
+  },
+  "sources": [
+    {
+      "id": "bigsoundbank",
+      "name": "BigSoundBank",
+      "type": "searchable-library",
+      "browse_url": "https://bigsoundbank.com/search?type=ss",
+      "evidence_url": "https://bigsoundbank.com/licenses.html",
+      "good_for": [
+        "footsteps",
+        "weather",
+        "environment",
+        "props",
+        "doors",
+        "metal",
+        "water"
+      ],
+      "license_scope": "individual item page must explicitly mark CC0; recheck creator and download page",
+      "access": "public discovery and normal eligible clip download; no automated adapter",
+      "preview": "original asset page",
+      "example_assets": [
+        {
+          "id": "0510",
+          "title": "Footsteps on gravels #1",
+          "creator": "Joseph Sardin",
+          "source_url": "https://bigsoundbank.com/steps-on-gravels-s0510.html",
+          "policy": "CC0 on the original item; used by the existing Studio demo, not bundled here"
+        },
+        {
+          "id": "0303",
+          "title": "Grinding Metal Gate #1",
+          "creator": "DenisChardonnet",
+          "source_url": "https://bigsoundbank.com/grinding-metal-gate-1-s0303.html",
+          "policy": "CC0; motion unverified beyond a creak, discovery lead"
+        },
+        {
+          "id": "0683",
+          "title": "Grinding metal gate",
+          "creator": "Joseph Sardin",
+          "source_url": "https://bigsoundbank.com/grinding-metal-gate-s0683.html",
+          "policy": "CC0; outdoor friction, candidate ingredient"
+        }
+      ]
+    },
+    {
+      "id": "freesound",
+      "name": "Freesound",
+      "type": "searchable-library",
+      "browse_url": "https://freesound.org/search/",
+      "evidence_url": "https://freesound.org/help/faq/",
+      "api_terms_url": "https://freesound.org/docs/api/terms_of_use.html",
+      "good_for": [
+        "field recordings",
+        "foley",
+        "unusual mechanisms",
+        "ambience",
+        "footsteps",
+        "props"
+      ],
+      "license_scope": "mixed collection; Creative Commons 0 filter, then verify CC0 on each original asset",
+      "access": "public discovery; original download may require sign-in; no bundled API, scraping or automatic downloads",
+      "preview": "original asset page"
+    },
+    {
+      "id": "kenney-interface",
+      "name": "Kenney Interface Sounds",
+      "creator": "Kenney",
+      "type": "optional-pack",
+      "browse_url": "https://kenney.nl/assets/interface-sounds",
+      "evidence_url": "https://kenney.nl/assets/interface-sounds",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "good_for": [
+        "ui",
+        "clicks",
+        "buttons",
+        "feedback"
+      ],
+      "license_scope": "publisher declares CC0 for this exact pack; keep its license notice and chosen member name",
+      "access": "official free pack download; do not choose the paid all-in-one bundle",
+      "preview": "publisher pack or selected local member",
+      "member_index": {
+        "kind": "verified-pinned-mirror",
+        "canonical_creator": "Kenney",
+        "repository_revision": "4596a49eaf5a533948d49a47467f606bcdea70ff",
+        "license_evidence_url": "https://github.com/Calinou/kenney-interface-sounds/blob/4596a49eaf5a533948d49a47467f606bcdea70ff/LICENSE.txt",
+        "files_url": "https://github.com/Calinou/kenney-interface-sounds/tree/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds",
+        "download_base": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/",
+        "files_by_family": {
+          "back": [
+            "back_001.wav",
+            "back_002.wav",
+            "back_003.wav",
+            "back_004.wav"
+          ],
+          "bong": [
+            "bong_001.wav"
+          ],
+          "click": [
+            "click_001.wav",
+            "click_002.wav",
+            "click_003.wav",
+            "click_004.wav",
+            "click_005.wav"
+          ],
+          "close": [
+            "close_001.wav",
+            "close_002.wav",
+            "close_003.wav",
+            "close_004.wav"
+          ],
+          "confirmation": [
+            "confirmation_001.wav",
+            "confirmation_002.wav",
+            "confirmation_003.wav",
+            "confirmation_004.wav"
+          ],
+          "drop": [
+            "drop_001.wav",
+            "drop_002.wav",
+            "drop_003.wav",
+            "drop_004.wav"
+          ],
+          "error": [
+            "error_001.wav",
+            "error_002.wav",
+            "error_003.wav",
+            "error_004.wav",
+            "error_005.wav",
+            "error_006.wav",
+            "error_007.wav",
+            "error_008.wav"
+          ],
+          "glass": [
+            "glass_001.wav",
+            "glass_002.wav",
+            "glass_003.wav",
+            "glass_004.wav",
+            "glass_005.wav",
+            "glass_006.wav"
+          ],
+          "glitch": [
+            "glitch_001.wav",
+            "glitch_002.wav",
+            "glitch_003.wav",
+            "glitch_004.wav"
+          ],
+          "maximize": [
+            "maximize_001.wav",
+            "maximize_002.wav",
+            "maximize_003.wav",
+            "maximize_004.wav",
+            "maximize_005.wav",
+            "maximize_006.wav",
+            "maximize_007.wav",
+            "maximize_008.wav",
+            "maximize_009.wav"
+          ],
+          "minimize": [
+            "minimize_001.wav",
+            "minimize_002.wav",
+            "minimize_003.wav",
+            "minimize_004.wav",
+            "minimize_005.wav",
+            "minimize_006.wav",
+            "minimize_007.wav",
+            "minimize_008.wav",
+            "minimize_009.wav"
+          ],
+          "open": [
+            "open_001.wav",
+            "open_002.wav",
+            "open_003.wav",
+            "open_004.wav"
+          ],
+          "pluck": [
+            "pluck_001.wav",
+            "pluck_002.wav"
+          ],
+          "question": [
+            "question_001.wav",
+            "question_002.wav",
+            "question_003.wav",
+            "question_004.wav"
+          ],
+          "scratch": [
+            "scratch_001.wav",
+            "scratch_002.wav",
+            "scratch_003.wav",
+            "scratch_004.wav",
+            "scratch_005.wav"
+          ],
+          "scroll": [
+            "scroll_001.wav",
+            "scroll_002.wav",
+            "scroll_003.wav",
+            "scroll_004.wav",
+            "scroll_005.wav"
+          ],
+          "select": [
+            "select_001.wav",
+            "select_002.wav",
+            "select_003.wav",
+            "select_004.wav",
+            "select_005.wav",
+            "select_006.wav",
+            "select_007.wav",
+            "select_008.wav"
+          ],
+          "switch": [
+            "switch_001.wav",
+            "switch_002.wav",
+            "switch_003.wav",
+            "switch_004.wav",
+            "switch_005.wav",
+            "switch_006.wav",
+            "switch_007.wav"
+          ],
+          "tick": [
+            "tick_001.wav",
+            "tick_002.wav",
+            "tick_004.wav"
+          ],
+          "toggle": [
+            "toggle_001.wav",
+            "toggle_002.wav",
+            "toggle_003.wav",
+            "toggle_004.wav"
+          ]
+        },
+        "byte_verified_examples": {
+          "click_001.wav": {
+            "sha256": "ea67c9d78750e5a356bf53ef8c2063b52cc3ccdae6ae8afeec87f97f79ae692d",
+            "seconds": 0.1146,
+            "sample_rate": 44100,
+            "channels": 1
+          },
+          "click_002.wav": {
+            "sha256": "3ebdb096e13b11d2ff1383e035847acb6a70e159edfb06bc94d59cbe40b1b713",
+            "seconds": 0.0116,
+            "sample_rate": 44100,
+            "channels": 1
+          },
+          "click_003.wav": {
+            "sha256": "b035afe3fe08b0fd3517c612bdfd362799bffe762d2cbf8f09e6a50322067358",
+            "seconds": 0.0189,
+            "sample_rate": 44100,
+            "channels": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "kenney-impact",
+      "name": "Kenney Impact Sounds",
+      "creator": "Kenney",
+      "type": "optional-pack",
+      "browse_url": "https://kenney.nl/assets/impact-sounds",
+      "evidence_url": "https://kenney.nl/assets/impact-sounds",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "good_for": [
+        "hits",
+        "impacts",
+        "foley",
+        "collisions"
+      ],
+      "license_scope": "publisher declares CC0 for this exact pack; keep its license notice and chosen member name",
+      "access": "official free pack download; do not choose the paid all-in-one bundle",
+      "preview": "publisher pack or selected local member"
+    },
+    {
+      "id": "kenney-ui-audio",
+      "name": "Kenney UI Audio",
+      "creator": "Kenney",
+      "type": "optional-pack",
+      "browse_url": "https://kenney.nl/assets/ui-audio",
+      "evidence_url": "https://kenney.nl/assets/ui-audio",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "good_for": [
+        "ui",
+        "buttons",
+        "switches",
+        "clicks"
+      ],
+      "license_scope": "publisher declares CC0 for this exact pack; keep its license notice and chosen member name",
+      "access": "official free pack download; do not choose the paid all-in-one bundle",
+      "preview": "publisher pack or selected local member"
+    },
+    {
+      "id": "oga-artisticdude-rpg",
+      "name": "RPG Sound Pack",
+      "creator": "artisticdude",
+      "type": "optional-pack",
+      "browse_url": "https://opengameart.org/content/rpg-sound-pack",
+      "evidence_url": "https://opengameart.org/content/rpg-sound-pack",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "good_for": [
+        "stylized rpg",
+        "inventory",
+        "creatures",
+        "cloth",
+        "metal",
+        "spells",
+        "weapon motion"
+      ],
+      "license_scope": "uploader declares CC0 for this exact pack; not a site-wide grant",
+      "access": "original pack page links a free WAV archive; inspect selected members",
+      "preview": "publisher pack or selected local member"
+    },
+    {
+      "id": "signature-door-foley",
+      "name": "Old Wooden Door Foley",
+      "creator": "Signature Sounds",
+      "type": "optional-pack",
+      "browse_url": "https://signaturesounds.org/store/p/old-wooden-door-foley",
+      "evidence_url": "https://signaturesounds.org/store/p/old-wooden-door-foley",
+      "discovered_via": "https://www.reddit.com/r/gamedev/comments/1waj6up/hi_guys_i_created_a_website_about_7_years_ago_in/",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "good_for": [
+        "wood",
+        "door",
+        "creaks",
+        "mechanisms",
+        "recorded Foley"
+      ],
+      "license_scope": "publisher marks this pack CC0; verify member and source before import",
+      "access": "original £0 checkout, if available with normal permitted access; no purchase or account automation",
+      "preview": "publisher or selected local member"
+    },
+    {
+      "id": "signature-beach-stone",
+      "name": "Perc' Beach (Teaser)",
+      "creator": "Signature Sounds",
+      "type": "optional-pack",
+      "browse_url": "https://signaturesounds.org/store/p/hlph0sm2k254iyhpkdcd5btji8icp0",
+      "evidence_url": "https://signaturesounds.org/store/p/hlph0sm2k254iyhpkdcd5btji8icp0",
+      "discovered_via": "https://www.reddit.com/r/gamedev/comments/1waj6up/hi_guys_i_created_a_website_about_7_years_ago_in/",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "good_for": [
+        "stone",
+        "clinks",
+        "scrapes",
+        "impacts",
+        "recipe ingredients"
+      ],
+      "license_scope": "publisher marks this exact teaser CC0; stone friction ingredients are not an exact gate recording",
+      "access": "original free pack if available via normal permitted access; no checkout automation",
+      "preview": "publisher or selected local member"
+    },
+    {
+      "id": "blip8-sounds",
+      "name": "blip8 sounds",
+      "creator": "sindriax",
+      "type": "optional-pack",
+      "browse_url": "https://github.com/sindriax/blip8-sounds",
+      "evidence_url": "https://github.com/sindriax/blip8-sounds#license",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "good_for": [
+        "retro",
+        "chiptune",
+        "ui",
+        "pickups",
+        "fictional effects"
+      ],
+      "license_scope": "creator dedicates audio to CC0; synthesized, not source recordings or a fit for realistic Foley",
+      "access": "follow author-linked prebuilt pack; do not execute repository code to audition",
+      "preview": "publisher demo or selected local member"
+    },
+    {
+      "id": "leminno-ambience",
+      "name": "Ambient Sounds by Leminno",
+      "creator": "Leminno and credited recording authors",
+      "type": "published-file-index",
+      "browse_url": "https://github.com/Leminno-org/ambient-sounds-library",
+      "evidence_url": "https://github.com/Leminno-org/ambient-sounds-library#distinguish-the-types-of-sounds",
+      "asset_index_url": "https://github.com/Leminno-org/ambient-sounds-library/blob/main/manifest.json",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "good_for": [
+        "ambience",
+        "loops",
+        "weather",
+        "long backgrounds"
+      ],
+      "license_scope": "check manifest and original artist page for each recorded file; independently generated items are explicitly distinct, not field recordings",
+      "access": "read published manifest only; use chosen named release file, not staged or bundled-only entries; verify the pinned bytes",
+      "preview": "author or local file; long loops are outside the one-shot Foley path"
+    }
+  ],
+  "references_only": [
+    {
+      "id": "forest-floor-foley",
+      "name": "Forest Floor Foley Vol. 1",
+      "creator": "Benjamin Kirk",
+      "browse_url": "https://benjaminkirk.itch.io/forest-floor-foley-vol-1",
+      "evidence_url": "https://benjaminkirk.itch.io/forest-floor-foley-vol-1",
+      "discovered_via": "https://x.com/BenjaminKirkDev/status/2127816662346833972",
+      "good_for": [
+        "gravel",
+        "leaves",
+        "bark",
+        "footbridge"
+      ],
+      "studio_export": false,
+      "reason": "Creator allows use in projects but forbids separate sound redistribution and AI/ML training, fine-tuning, or testing. Reference to the official page only; no agent audio ingest, dataset use or Studio relay/export."
+    }
+  ]
+}

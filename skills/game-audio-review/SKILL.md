@@ -12,9 +12,14 @@ unpack a ZIP, or carry a JSON file between chats.
    aligned to that trace; add a separate cue-free bed when you can obtain one.
    If you have to reconstruct timing or context, label it. Don't call it a live
    capture. Don't add unrequested instrumentation to a user's production game.
-2. Match the action, material and direction in the installed catalog. Distinguish
-   an actual recording from a curated recipe made of recordings. Check source
-   rights. Do not fill a gap with something merely similar or invent provenance.
+2. Match the action, material and direction in the installed catalog. If it
+   lacks a good match, follow [source discovery](../../SOUND_SOURCES.md) and
+   its [source directory](../../sound-sources.json). For a sourcing request,
+   show distinct, individually playable dry options before asking for any
+   in-game capture; don't pad to a fixed count. Respect preview and export rights.
+   A dry pick is permission to audition the selected option, not approval of the
+   game mix. Use the paired review below only when scene context is needed.
+   Distinguish recorded, designed and layered sounds; never invent a match.
 3. Run `sfx-forge studio-review prepare` using the [agent guide](../../AGENT_REVIEW.md).
    Keep the full session token and returned file path together. Privately attach
    the phone WAV to the intended reviewer. Say that version 1 plays before the
